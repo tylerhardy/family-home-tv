@@ -277,6 +277,22 @@ def screen_minutes(events, now_s, last_seen=None):
     return days
 
 
+def in_window(start, end, on, skip, now_local):
+    """The launcher's daily-window rule, every day: end exclusive, past midnight when end < start, one occurrence
+    skipped by the date it starts on."""
+    if not on or start == end:
+        return False
+    t, d = now_local.strftime("%H:%M"), now_local.date()
+    if start < end:
+        occ = d if start <= t < end else None
+    else:
+        occ = d if t >= start else (d - dt.timedelta(days=1) if t < end else None)
+    return occ is not None and occ.isoformat() != skip
+
+
+HA_ACTIONS = ("lock", "unlock", "free_time", "end_free_time", "message")
+
+
 def hm(m):
     m = round(m)
     return f"{m} min" if m < 60 else f"{m // 60} h {m % 60:02d} min"
@@ -611,6 +627,7 @@ class Handler(BaseHTTPRequestHandler):
     token_sha = None
     asks = None
     message = None                # {"id": epoch ms, "text", "at": epoch s}; ids survive a restart's reset
+    ha_sha = None                 # SHA-256 of the Home Assistant token; /ha/ refuses everything without it
     notifier = Notifier()         # no channels until main() reads the settings: silent
     hub = None
     wol_mac = None
@@ -706,6 +723,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
+        if path == "/ha/command":
+            # Bearer token, no cookie and no browser: the same-origin check doesn't apply.
+            if not self.ha_ok():
+                return self.send(401, {"error": "token"})
+            try:
+                return self.ha_command(self.body())
+            except ValueError as e:
+                return self.send(400, {"error": str(e)})
         if path not in ("/login", "/logout"):
             return self.send(404, {"error": "not found"})
         if not self.same_origin():
@@ -724,6 +749,76 @@ class Handler(BaseHTTPRequestHandler):
             return self.login_page(str(e), 401)
         sys.stderr.write("login\n")
         return self.redirect("./", self.set_cookie(token, SESSION_DAYS * 86400))
+
+    def ha_ok(self):
+        auth = self.headers.get("Authorization", "")
+        if not auth.startswith("Bearer ") or not self.ha_sha:
+            return False
+        got = hashlib.sha256(auth[7:].strip().encode()).hexdigest()
+        return hmac.compare_digest(got, self.ha_sha)
+
+    def ha_state(self):
+        """What Home Assistant reads: one flat object, so each value is one template."""
+        t = time.time()
+        with LOCK:
+            st, s = Handler.status, dict(self.store.doc["settings"])
+            events = list(self.activity.events)
+            ask = self.asks.public(t)
+        now_local = dt.datetime.now()
+        online = bool(st) and t - st["seen"] <= STALE_S
+        bonus = s.get("bonus_until")
+        bonus_on = bool(bonus) and dt.datetime.fromisoformat(bonus.replace("Z", "+00:00")).timestamp() > t
+        seen = st["seen"] if st and not online else None
+        today = screen_minutes(events, t, seen).get(now_local.date(), {})
+        return {
+            "online": online,
+            "screen": bool(online and st.get("screen")),
+            "app": st.get("label") if online and st.get("screen") else None,
+            "title": st.get("title") if online and st.get("screen") else None,
+            "playing": bool(online and st.get("playing")),
+            "volume": st.get("volume") if online else None,
+            "locked": bool(s.get("locked")),
+            "bedtime": in_window(s.get("bed_start", "00:00"), s.get("bed_end", "00:00"), s.get("bed_on", True),
+                                 s.get("bed_skip"), now_local),
+            "free_time": bonus_on or in_window(s.get("window_start", "00:00"), s.get("window_end", "00:00"),
+                                               s.get("window_on", True), s.get("window_skip"), now_local),
+            "free_time_until": bonus if bonus_on else None,
+            "screen_time_today": round(sum(m for l, m in today.items() if l not in IDLE)),
+            "asking": (ask or {}).get("label") if ask and ask.get("asked") else None,
+            "last_seen": dt.datetime.fromtimestamp(st["seen"], dt.timezone.utc).isoformat(timespec="seconds")
+            if st else None,
+        }
+
+    def ha_command(self, data):
+        """Lock, unlock, free time for N minutes, end it, or a message: what an automation would do."""
+        action = data.get("action") if isinstance(data, dict) else None
+        if action not in HA_ACTIONS:
+            raise ValueError(f"action must be one of {HA_ACTIONS}")
+        if action == "message":
+            text = " ".join(str(data.get("text", "")).split())
+            if not text or len(text) > MSG_MAX:
+                raise ValueError(f"a message is 1 to {MSG_MAX} characters")
+            now_s = time.time()
+            with LOCK:
+                Handler.message = {"id": int(now_s * 1000), "text": text, "at": now_s}
+                self.activity.add("msg", text=text)
+        else:
+            with LOCK:
+                s = dict(self.store.doc["settings"])
+                if action in ("lock", "unlock"):
+                    s["locked"] = action == "lock"
+                elif action == "end_free_time":
+                    s["bonus_until"] = None
+                else:
+                    m = data.get("minutes")
+                    if not isinstance(m, int) or isinstance(m, bool) or not 1 <= m <= 720:
+                        raise ValueError("minutes is 1 to 720")
+                    s["bonus_until"] = (dt.datetime.now(dt.timezone.utc) + dt.timedelta(minutes=m)).isoformat(
+                        timespec="seconds").replace("+00:00", "Z")
+                self.store.put_settings(s, "Home Assistant", self.activity)
+        self.hub.bump()
+        sys.stderr.write("home assistant: %s\n" % action)
+        return self.send(200, {"ok": True})
 
     def tv_ok(self):
         auth = self.headers.get("Authorization", "")
@@ -846,6 +941,10 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, (HERE / "icons" / path.rsplit("/", 1)[1]).read_bytes(), ICONS[path])
         if path in ("/healthz", "/tv/healthz"):
             return self.send(200, {"ok": True})
+        if path == "/ha/state":
+            if not self.ha_ok():
+                return self.send(401, {"error": "token"})
+            return self.send(200, self.ha_state())
         if path == "/api/state":
             with LOCK:
                 m = Handler.message
@@ -1206,6 +1305,11 @@ def main(argv=None):
         threading.Thread(target=weekly_loop, args=(when, data / "weekly_sent"), daemon=True).start()
         print("weekly summary: " + os.environ.get("WEEKLY_SUMMARY", "sun 19:00"), file=sys.stderr)
     Handler.token_sha = hashlib.sha256(token.encode()).hexdigest() if token else None
+    ha = secret("HA_TOKEN_FILE")
+    Handler.ha_sha = hashlib.sha256(ha.encode()).hexdigest() if ha else None
+    if ha and ha == token:
+        sys.exit("HA_TOKEN_FILE must not hold the TV's token: give Home Assistant its own")
+    print("Home Assistant: " + ("on (/ha/)" if ha else "off"), file=sys.stderr)
     if not token:
         print("no TV token: /tv/ refuses every call", file=sys.stderr)
     print(f"listening on {a.bind}:{a.port}, data in {data}", file=sys.stderr)

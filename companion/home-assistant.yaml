@@ -1,0 +1,93 @@
+# Family Home TV in Home Assistant: paste into configuration.yaml (or a package), then restart Home Assistant.
+#
+# 1. Give the companion a token of its own for Home Assistant:  openssl rand -hex 32 > ha_token
+#    and set HA_TOKEN_FILE to that file (see README.md). It is not the TV's token.
+# 2. In Home Assistant's secrets.yaml:   family_tv_auth: "Bearer <the token>"
+# 3. Replace https://tv.example.com with your server's address in both places below. Behind a login proxy
+#    (Authelia and the like), let /ha/ through to the server as you do /tv/; the server checks the token itself.
+#
+# What you get: sensors for the app on screen, the title and today's screen time; on/off sensors for the screen,
+# Lock now, bedtime, free time and the connection; a Lock switch; and rest_command.family_tv for automations:
+#   action: lock | unlock | free_time (with minutes: 1-720) | end_free_time | message (with text: ...)
+
+rest:
+  - resource: https://tv.example.com/ha/state
+    headers:
+      Authorization: !secret family_tv_auth
+    scan_interval: 30
+    sensor:
+      - name: "Family TV app"
+        unique_id: family_tv_app
+        value_template: "{{ value_json.app or 'Off' }}"
+        icon: mdi:television-play
+      - name: "Family TV title"
+        unique_id: family_tv_title
+        value_template: "{{ value_json.title or '' }}"
+      - name: "Family TV screen time today"
+        unique_id: family_tv_screen_time_today
+        value_template: "{{ value_json.screen_time_today }}"
+        unit_of_measurement: "min"
+        device_class: duration
+        icon: mdi:timer-sand
+      - name: "Family TV asking"
+        unique_id: family_tv_asking
+        value_template: "{{ value_json.asking or 'No' }}"
+        icon: mdi:hand-back-right
+    binary_sensor:
+      - name: "Family TV screen"
+        unique_id: family_tv_screen
+        value_template: "{{ value_json.screen }}"
+        device_class: power
+      - name: "Family TV locked"
+        unique_id: family_tv_locked
+        value_template: "{{ value_json.locked }}"
+        icon: mdi:lock
+      - name: "Family TV bedtime"
+        unique_id: family_tv_bedtime
+        value_template: "{{ value_json.bedtime }}"
+        icon: mdi:weather-night
+      - name: "Family TV free time"
+        unique_id: family_tv_free_time
+        value_template: "{{ value_json.free_time }}"
+        icon: mdi:party-popper
+      - name: "Family TV online"
+        unique_id: family_tv_online
+        value_template: "{{ value_json.online }}"
+        device_class: connectivity
+
+rest_command:
+  family_tv:
+    url: https://tv.example.com/ha/command
+    method: POST
+    headers:
+      Authorization: !secret family_tv_auth
+    content_type: application/json
+    payload: '{{ {"action": action, "minutes": (minutes | default(0) | int), "text": (text | default(""))} | to_json }}'
+
+template:
+  - switch:
+      - name: "Family TV lock"
+        unique_id: family_tv_lock
+        state: "{{ is_state('binary_sensor.family_tv_locked', 'on') }}"
+        turn_on:
+          action: rest_command.family_tv
+          data:
+            action: lock
+        turn_off:
+          action: rest_command.family_tv
+          data:
+            action: unlock
+        icon: mdi:television-off
+
+# An example automation: an hour of free time when the chores list is done.
+# automation:
+#   - alias: "Free time after chores"
+#     triggers:
+#       - trigger: state
+#         entity_id: todo.chores
+#         to: "0"
+#     actions:
+#       - action: rest_command.family_tv
+#         data:
+#           action: free_time
+#           minutes: 60

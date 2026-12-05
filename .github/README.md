@@ -29,6 +29,8 @@
 - **Ask a parent.** A child on the PIN screen can send a request to your phone, and you allow it from there
   without typing the PIN in front of them. Alerts arrive through [ntfy](https://ntfy.sh) or Discord, with a
   weekly summary of screen time on Sunday evenings.
+- **Home Assistant** (optional): sensors for what is on and today's screen time, a Lock switch, and free time or a
+  message to the screen from an automation.
 - **A parent page for your phone** (optional, self-hosted): what is on now, the rules, a week of screen time,
   messages to the screen, a volume limit, a sleep timer and a full remote.
 

@@ -38,6 +38,7 @@ address and the token. Open the page, log in, and pair the remote from the Remot
 | `NOTIFY_EVENTS` | Which alerts: `ask` (a child pressed Ask a parent), `lockout` (too many wrong PINs) and `weekly` (the summary below). All three by default. |
 | `WEEKLY_SUMMARY` | When the weekly summary goes out, in the server's time zone (`TZ`): `sun 19:00` by default, or `off`. Screen time for the last seven days, the top apps, the busiest day and how often a child asked. `python3 server.py --data <dir> --summary` prints it. |
 | `PAGE_URL` | The page's address, so an alert opens it. |
+| `HA_TOKEN_FILE` | Optional: turns on the Home Assistant routes under `/ha/`, with a token of their own (`openssl rand -hex 32`). See below. |
 | `PORT`, `BIND`, `DATA_DIR` | Where it listens and keeps its files. |
 
 ## Security model
@@ -58,6 +59,20 @@ or oauth2-proxy. The proxy must then authenticate every request to `/` and `/api
 server, which checks the token itself. The server takes the parent's name for the activity log from the
 `Remote-User` header. Never set it on a server anyone can reach directly: every page request would be trusted.
 
+## Home Assistant
+
+`home-assistant.yaml` is a package to paste into Home Assistant's configuration: sensors for the app on screen,
+the title and today's screen time; on/off sensors for the screen, Lock now, bedtime, free time and the connection;
+a Lock switch; and `rest_command.family_tv` for automations (lock, unlock, free time for some minutes, end it, or a
+message to the screen). Its comments have the three setup steps. Tested against Home Assistant 2026.12.
+
+- `GET /ha/state` returns one flat object; `POST /ha/command` takes `{"action": ..., "minutes": ..., "text": ...}`.
+  Both need `Authorization: Bearer <HA token>`. The TV's token doesn't work there, and the HA token works nowhere
+  else.
+- Behind a login proxy, let `/ha/` through as you do `/tv/`. A change made from Home Assistant shows in the activity
+  log as "by Home Assistant".
+- Bedtime and free time in `/ha/state` follow the hours as the server sees them, in its own time zone.
+
 ## Files
 
 - `server.py`: the server. Its docstring describes every route.
@@ -65,4 +80,5 @@ server, which checks the token itself. The server takes the parent's name for th
 - `atvremote.py`: the Android TV Remote protocol v2, the one the Google TV phone app uses. Message layouts follow
   the [androidtvremote2](https://github.com/tronikos/androidtvremote2) project.
 - `icons/`: the home-screen icon and manifest.
+- `home-assistant.yaml`: the Home Assistant package.
 - `test_server.py`: `python3 -m unittest test_server`.

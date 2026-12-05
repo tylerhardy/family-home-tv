@@ -1,6 +1,7 @@
 """The parent login and the TV token, against a real server on a free port: python3 -m unittest test_server"""
 import http.client
 import datetime as dt
+import hashlib
 import json
 import time
 import http.server
@@ -263,6 +264,50 @@ class Weekly(unittest.TestCase):
         self.assertFalse(server.summary_due(when, sun, "2026-12-06"))             # sent already
         self.assertFalse(server.summary_due(when, sun.replace(hour=18), None))    # too early
         self.assertFalse(server.summary_due(when, dt.datetime(2026, 12, 7, 19), None))   # Monday
+
+
+class HomeAssistant(Base):
+    def setUp(self):
+        super().setUp()
+        old = server.Handler.ha_sha
+        server.Handler.ha_sha = hashlib.sha256(b"ha-secret").hexdigest()
+        self.addCleanup(setattr, server.Handler, "ha_sha", old)
+        self.ha = {"Authorization": "Bearer ha-secret", "Content-Type": "application/json"}
+
+    def test_token_is_its_own(self):
+        self.assertEqual(self.req("GET", "/ha/state").status, 401)
+        self.assertEqual(self.req("GET", "/ha/state", headers={"Authorization": "Bearer tv-secret"}).status, 401)
+        self.assertEqual(self.req("POST", "/ha/command", '{"action":"lock"}',
+                                  {"Authorization": "Bearer tv-secret"}).status, 401)
+
+    def test_state_and_commands(self):
+        r = self.req("GET", "/ha/state", headers=self.ha)
+        self.assertEqual(r.status, 200)
+        st = json.loads(r.data)
+        self.assertEqual((st["online"], st["locked"], st["free_time"], st["screen_time_today"]), (False, False, False, 0))
+        self.assertEqual(self.req("POST", "/ha/command", '{"action":"lock"}', self.ha).status, 200)
+        self.assertTrue(json.loads(self.req("GET", "/ha/state", headers=self.ha).data)["locked"])
+        self.assertEqual(self.req("POST", "/ha/command", '{"action":"free_time","minutes":30}', self.ha).status, 200)
+        st = json.loads(self.req("GET", "/ha/state", headers=self.ha).data)
+        self.assertTrue(st["free_time"])
+        self.assertTrue(st["free_time_until"].endswith("Z"))
+        self.assertEqual(self.req("POST", "/ha/command", '{"action":"end_free_time"}', self.ha).status, 200)
+        self.assertEqual(self.req("POST", "/ha/command", '{"action":"message","text":"Dinner!"}', self.ha).status, 200)
+        for bad in ('{"action":"reboot"}', '{"action":"free_time","minutes":0}', '{"action":"message","text":""}', "[]"):
+            self.assertEqual(self.req("POST", "/ha/command", bad, self.ha).status, 400, bad)
+        log = json.loads((self.dir / "activity.json").read_text())
+        self.assertIn({"on": True, "by": "Home Assistant"}, [{k: e.get(k) for k in ("on", "by")} for e in log if e["k"] == "lock"])
+
+    def test_windows(self):
+        at = lambda h, m=0, d=5: dt.datetime(2026, 12, d, h, m)
+        self.assertTrue(server.in_window("20:30", "07:00", True, None, at(23)))
+        self.assertTrue(server.in_window("20:30", "07:00", True, None, at(6, 59)))
+        self.assertFalse(server.in_window("20:30", "07:00", True, None, at(7)))
+        self.assertFalse(server.in_window("20:30", "07:00", True, "2026-12-04", at(6)))   # last night skipped
+        self.assertFalse(server.in_window("20:30", "07:00", False, None, at(23)))
+        self.assertFalse(server.in_window("00:00", "00:00", True, None, at(12)))
+        self.assertTrue(server.in_window("16:00", "18:00", True, None, at(16)))
+        self.assertFalse(server.in_window("16:00", "18:00", True, None, at(18)))
 
 
 class TrustProxy(Base):

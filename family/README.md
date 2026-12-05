@@ -20,7 +20,8 @@ parents decide what opens when:
   without typing the PIN in front of the children.
 - **A parent area** on the TV (the Parent tile, behind the PIN) and an optional **parent page** for a phone, with
   the same settings, what is on screen now, an activity log, screenshots, messages to the screen, a volume limit, a
-  sleep timer and a full remote. The page is the `companion/` server, which the household runs itself.
+  sleep timer and a full remote. The page is the `companion/` server, which the household runs itself, with
+  optional phone alerts (ntfy or Discord), a weekly summary and Home Assistant.
 
 Wrong PINs lock the pad for 1, 2, 4, then 5 minutes. An app unlocked with the PIN stays unlocked through a short
 standby.
