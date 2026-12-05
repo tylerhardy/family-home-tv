@@ -1,0 +1,82 @@
+<h1 align="center">Family Home TV</h1>
+
+<p align="center">
+  A clean, ad-free home screen for Android TV and Google TV, with a parent PIN, free-time hours<br>
+  and an optional parent page for your phone. No subscription and no cloud account.
+</p>
+
+<p align="center">
+  <a href="https://github.com/tylerhardy/family-home-tv/releases/latest">Download</a> ·
+  <a href="https://github.com/tylerhardy/family-home-tv/blob/main/family/README.md">Install guide</a> ·
+  <a href="https://github.com/tylerhardy/family-home-tv/blob/main/family/GUIDE.md">Parent guide</a> ·
+  <a href="https://github.com/tylerhardy/family-home-tv/blob/main/companion/README.md">Parent page</a>
+</p>
+
+<p align="center">
+  <img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/home.jpg" width="820" alt="The Home screen on a TCL 85QM7K: a clock over the wallpaper, and the dock with a lock badge on each app that needs the PIN">
+</p>
+
+## What it does
+
+- **A parent PIN in front of any app or HDMI input.** It is asked for wherever the app is opened from: Home, an app
+  button on the remote, voice, or Recents.
+- **Free time.** Chosen apps open without the PIN during set hours, with on-screen warnings before the time ends.
+  Grant extra time on the spot, or skip a day.
+- **Always-open apps** that never ask, and **Lock the TV now**, which puts everything behind the PIN.
+- **Input tiles** for a console, a PC or game streaming, each with or without the PIN.
+- **Ask a parent.** A child on the PIN screen can send a request to your phone, and you allow it from there
+  without typing the PIN in front of them.
+- **A parent page for your phone** (optional, self-hosted): what is on now, the rules, a week of screen time,
+  messages to the screen, a volume limit, a sleep timer and a full remote.
+
+The TV keeps working when the page is down: its own Parent area, behind the PIN, does everything the page does
+except the remote.
+
+## The parent page
+
+<table>
+  <tr>
+    <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/now-dark.png"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/now-light.png" alt="Now: what is playing on the TV, Lock the TV, free time for 30 minutes to 2 hours, and a message to the screen"></picture></td>
+    <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/remote-dark.png"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/remote-light.png" alt="Remote: power, input, volume, channel, a direction pad, back, home, keyboard and playback keys"></picture></td>
+    <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/rules-dark.png"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/rules-light.png" alt="Rules: free-time hours, and PIN, Free or Open for each app"></picture></td>
+    <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/activity-dark.png"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/activity-light.png" alt="Activity: screen time today by app, the last 7 days, and what happened"></picture></td>
+  </tr>
+  <tr>
+    <td align="center">Now</td><td align="center">Remote</td><td align="center">Rules</td><td align="center">Activity</td>
+  </tr>
+</table>
+
+The page is a small Python server you run at home, on anything that runs Docker or Python: a NAS, a Raspberry Pi,
+a home server. Nothing goes to anyone else's cloud. It has its own password login, or sits behind Authelia or
+another single sign-on proxy.
+
+## Get started
+
+1. **Turn on Developer options and Network debugging (ADB) on the TV.**
+2. **Install** with `family/tools/setup.sh`: it installs the launcher, turns on its services, turns off the TV's ad
+   home screen and reads it all back. Use the signed APK from [Releases](https://github.com/tylerhardy/family-home-tv/releases)
+   or build your own. The [install guide](https://github.com/tylerhardy/family-home-tv/blob/main/family/README.md) has the details.
+3. **Open the Parent tile** and set the PIN. Pick the apps, the hours and the input tiles there, or on the page.
+4. **Optional: run the parent page** with Docker (`companion/docker-compose.yml`) and pair the TV to it.
+
+Every change it makes on the TV can be undone: `family/tools/restore-stock.sh` puts the TV back as it shipped.
+
+## Privacy
+
+The launcher only talks to your own server, and only if you set one up; without it, nothing reaches the network.
+It reads which app is in front and the title its player reports, never the picture, except for a snapshot a
+parent asks for from the page. It has no analytics, ads or accounts of its own. The TV's own software is a
+separate matter: the debloat list turns off the vendor's preloads, and a DNS blocker such as Pi-hole helps with
+the rest.
+
+## Status
+
+Built and used daily on a TCL 85QM7K (Google TV, Android 12). It uses standard Android APIs, so other Android TV
+and Google TV sets should work; please [open an issue](https://github.com/tylerhardy/family-home-tv/issues/new/choose)
+with what you find, good or bad.
+
+## Credits
+
+A fork of [CleanYourTV](https://github.com/Gathin23/cleanyourtv) by Gathin, which does the debloating and the
+launcher itself; its README is [here](https://github.com/tylerhardy/family-home-tv/blob/main/README.md). The page's remote speaks the Android TV Remote protocol v2, with
+message layouts from [androidtvremote2](https://github.com/tronikos/androidtvremote2). MIT license.

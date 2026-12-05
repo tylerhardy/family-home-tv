@@ -1,31 +1,29 @@
 # Security
 
-CleanYourTV talks to TVs over ADB and installs a launcher on them, so a security bug here can
-reach people's living rooms. Please report anything you find privately, not in a public issue.
+Family Home TV runs on a TV in a family's living room and a server on their home network, so please report a
+security problem privately, not in a public issue.
 
 ## How to report
 
 Use GitHub's private vulnerability reporting: open the
-[Security tab](https://github.com/Gathin23/cleanyourtv/security) and choose **Report a vulnerability**.
-Only the maintainer sees the report. If that doesn't work for you, email
-[hello@itsgathin.com](mailto:hello@itsgathin.com) with "Security" in the subject.
+[Security tab](https://github.com/tylerhardy/family-home-tv/security) and choose **Report a vulnerability**. Only
+the maintainer sees the report.
 
-Please include what is affected (the prompt, a tool in `tools/`, the launcher, a debloat list),
-the steps to reproduce it, and what an attacker could do with it.
+Please include what is affected, the steps to reproduce it, and what an attacker could do with it.
 
 ## What counts
 
-- The launcher (`com.gathin.tvhome`) doing something it shouldn't: reaching the network, exposing
-  data to other apps, or being made to open something it shouldn't.
-- The tools (`tools/tv.py`, `disable.sh`, `restore.sh`, `theme.sh`, `recovery.py`) running commands
-  on a device or computer they weren't pointed at, or mishandling paths and input.
-- A debloat list or the prompt leading to a TV that can't be restored with `tools/restore.sh`.
-- Anything in a pull request that runs code on a contributor's or maintainer's machine.
+- A way past the parent PIN on the TV: opening a locked app or input without it, or changing the rules from the
+  TV without it.
+- The launcher reaching anything on the network other than the household's own server, or exposing data to other
+  apps on the TV.
+- The parent page (`companion/`): a way in without the password or the proxy's login, a way for the TV's token to
+  do more than the `/tv/` routes allow, or a cross-site request it acts on.
+- The tools under `family/tools/` running commands on the TV that their usage line doesn't describe.
 
-ADB itself is powerful by design. Turning on USB or network debugging lets any computer on your
-network ask to connect, and the TV asks you to allow it. Turn debugging off when you're done.
+A problem in CleanYourTV itself (the debloat tools, lists and launcher this project builds on) belongs with
+upstream: see [its security policy](https://github.com/Gathin23/cleanyourtv/blob/main/SECURITY.md).
 
-## What happens next
+## Supported versions
 
-You'll get a reply within a few days. Fixes go into `main` with credit to you, unless you'd rather
-stay anonymous. Please give a fix a reasonable chance to ship before you publish details.
+The latest release.

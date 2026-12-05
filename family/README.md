@@ -25,6 +25,8 @@ Tested on a TCL 85QM7K (Google TV, Android 12). The launcher's family parts use 
 two TCL panels the remote's Menu and Input keys open, which it looks for first. Other sets should work; please
 report what you find.
 
+Day-to-day use, for parents: [GUIDE.md](GUIDE.md).
+
 ## What it changes on the TV
 
 - The launcher becomes Home, with Google TV's launcher and setup wizard disabled (`family/lists/85qm7k-home.txt`).

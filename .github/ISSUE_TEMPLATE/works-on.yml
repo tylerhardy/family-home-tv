@@ -1,0 +1,25 @@
+name: It works (or not) on my TV
+description: Tell others how Family Home TV runs on a TV model it hasn't been tried on.
+labels: [device report]
+body:
+  - type: input
+    id: tv
+    attributes:
+      label: TV model and Android version
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: How it went
+      options:
+        - Everything works
+        - Works, with problems (below)
+        - Doesn't work
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: The Menu and Input keys, the PIN on apps opened from the remote's app buttons, input tiles.
