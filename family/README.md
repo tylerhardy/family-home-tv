@@ -1,5 +1,7 @@
 # Family Home TV
 
+![The Home screen on a TCL 85QM7K: a clock over the wallpaper, and the dock with a lock badge on each app that needs the PIN](art/home.jpg)
+
 A family edition of the CleanYourTV launcher for Android TV and Google TV. The TV stays debloated and quiet, and
 parents decide what opens when:
 
