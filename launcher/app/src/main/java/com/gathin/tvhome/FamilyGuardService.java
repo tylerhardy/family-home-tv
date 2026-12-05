@@ -11,6 +11,7 @@ import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Gravity;
@@ -18,6 +19,7 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.TextView;
 
+import java.time.LocalDate;
 import java.time.ZonedDateTime;
 import java.util.Arrays;
 import java.util.HashSet;
@@ -46,7 +48,13 @@ public class FamilyGuardService extends AccessibilityService {
     private String frontPkg, frontClass;
     /** The package whose visit is under way: an unlock ends when another app takes the front. */
     private String visitPkg;
-    private String warnedKey;
+    /** Warnings already shown, by key, so each shows once. */
+    private final Set<String> warned = new HashSet<>();
+    /** The app whose use is being counted (in front, screen on) and since when, in elapsedRealtime. */
+    private String countPkg;
+    private long countSince;
+    /** Bedtime was on at the last check: its start ends every PIN unlock, as Lock now does. */
+    private boolean wasBedtime;
     private TextView warning;
     private final Runnable hideTask = this::hideWarning;
     private boolean inputUnreadableLogged;
@@ -85,6 +93,7 @@ public class FamilyGuardService extends AccessibilityService {
         @Override
         public void onReceive(Context c, Intent i) {
             statusSoon(500);
+            countUsage();
             if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
                 FamilyGate.screenOff();
                 FamilyParentActivity.closeSession();
@@ -323,6 +332,18 @@ public class FamilyGuardService extends AccessibilityService {
                 j.put("volume", am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC))
                         .put("muted", am.isStreamMute(android.media.AudioManager.STREAM_MUSIC));
             }
+            // Today's minutes of each app with a daily limit, for the page's "23 of 60 min".
+            FamilyStore store = new FamilyStore(this);
+            java.util.Map<String, Integer> limits = store.limits();
+            if (!limits.isEmpty()) {
+                java.util.Map<String, Long> used = store.usedToday();
+                org.json.JSONObject u = new org.json.JSONObject();
+                for (String pkg : limits.keySet()) {
+                    Long sec = used.get(pkg);
+                    u.put(pkg, sec == null ? 0 : sec / 60);
+                }
+                j.put("used", u);
+            }
             String s = j.toString();
             long now = android.os.SystemClock.elapsedRealtime();
             if (s.equals(lastStatus) && now - lastStatusAt < 60_000) return;
@@ -440,6 +461,7 @@ public class FamilyGuardService extends AccessibilityService {
         } catch (RuntimeException e) {
             Log.w(TAG, "can't watch the TV input setting: " + e);
         }
+        wasBedtime = new FamilyStore(this).policy().bedtimeNow(ZonedDateTime.now());
         handler.postDelayed(tick, TICK_MS);
         handler.postDelayed(this::learnFront, 1_000);
         Log.i(TAG, "connected; TV input reads " + currentDeviceId());
@@ -448,6 +470,7 @@ public class FamilyGuardService extends AccessibilityService {
     @Override
     public void onAccessibilityEvent(AccessibilityEvent e) {
         if (e.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || e.getPackageName() == null) return;
+        countUsage();   // the time so far belongs to what was in front before this window
         String pkg = e.getPackageName().toString();
         boolean channelWindow = TCL_CHANNEL.equals(pkg);
         if (TV_PARTS.contains(pkg)) pkg = FamilyTileActivity.TV_APP;
@@ -519,6 +542,13 @@ public class FamilyGuardService extends AccessibilityService {
 
     /** Covers the app in front if it needs the PIN now, and shows the free window's warnings. */
     private void check(String why) {
+        countUsage();
+        boolean bed = new FamilyStore(this).policy().bedtimeNow(ZonedDateTime.now());
+        if (bed && !wasBedtime) {
+            Log.i(TAG, "bedtime: every unlock ends");
+            FamilyGate.revokeAll();
+        }
+        wasBedtime = bed;
         String pkg = frontPkg;
         if (pkg == null) return;
         if (pkg.equals(getPackageName())) {
@@ -538,7 +568,28 @@ public class FamilyGuardService extends AccessibilityService {
             cover(pkg, why);
             return;
         }
-        warnIfEnding(store, pkg);
+        warnAhead(store, pkg);
+    }
+
+    /**
+     * Counts the app in front toward today's use: the seconds since the last count go to the app counted then, and
+     * counting moves to what is in front now, while the screen is on and the app is in front of its own visit (not
+     * under our PIN pad or Home). Called before anything changes what is in front, and on every check.
+     */
+    private void countUsage() {
+        long now = SystemClock.elapsedRealtime();
+        if (countPkg != null) {
+            long seconds = (now - countSince) / 1000;
+            if (seconds > 0) {
+                new FamilyStore(this).addUsage(countPkg, seconds);
+                countSince += seconds * 1000;
+            }
+        }
+        String pkg = frontPkg != null && frontPkg.equals(visitPkg) && screenOn() ? frontPkg : null;
+        if (pkg == null ? countPkg != null : !pkg.equals(countPkg)) {
+            countPkg = pkg;
+            countSince = now;
+        }
     }
 
     /**
@@ -548,6 +599,13 @@ public class FamilyGuardService extends AccessibilityService {
     private void checkTvApp(FamilyStore store, String why) {
         String tv = FamilyTileActivity.TV_APP;
         if (FamilyGate.isUnlocked(this, tv)) return;
+        // Lock now and bedtime take every input, the open ones too.
+        FamilyPolicy policy = store.policy();
+        if (policy.locked || policy.bedtimeNow(ZonedDateTime.now())) {
+            cover(tv, why + (policy.locked ? " (locked)" : " (bedtime)"));
+            return;
+        }
+        warnBedtime(store, policy, ZonedDateTime.now());
         Boolean open = inputOpen(store);
         if (Boolean.TRUE.equals(open)) return;
         // Unreadable: trust an input tile opened this visit rather than cover a game console.
@@ -590,26 +648,69 @@ public class FamilyGuardService extends AccessibilityService {
 
     // Free-window warnings ------------------------------------------------------------------------------------
 
-    /** An app open only because of free time (the window or Free time now) gets a banner at each warning minute
-     *  before free time ends. */
-    private void warnIfEnding(FamilyStore store, String pkg) {
-        if (FamilyGate.isUnlocked(this, pkg)) return;   // unlocked with the PIN: the window's end doesn't apply
+    /** The banners ahead of a lock: bedtime, the app's daily limit, then the end of free time; one per check. */
+    private void warnAhead(FamilyStore store, String pkg) {
         FamilyPolicy policy = store.policy();
         ZonedDateTime now = ZonedDateTime.now();
+        if (warnBedtime(store, policy, now)) return;
+        if (warnLimit(store, policy, pkg)) return;
+        warnIfEnding(store, policy, pkg, now);
+    }
+
+    /** At each warning minute before bedtime, whatever is on. */
+    private boolean warnBedtime(FamilyStore store, FamilyPolicy policy, ZonedDateTime now) {
+        long left = policy.bedtimeMinutesAway(now);
+        if (left < 0) return false;
+        return warnAt(store, left, "bed/" + now.toLocalDate(), m -> "Bedtime in " + m + (m == 1 ? " minute" : " minutes"));
+    }
+
+    /** At each warning minute before an app's daily limit runs out, unless it was opened with the PIN. */
+    private boolean warnLimit(FamilyStore store, FamilyPolicy policy, String pkg) {
+        if (FamilyGate.isUnlocked(this, pkg)) return false;
+        long seconds = policy.limitSecondsLeft(pkg);
+        if (seconds <= 0) return false;
+        LocalDate day = store.today();
+        String app = label(pkg);
+        return warnAt(store, (seconds + 59) / 60, "limit/" + pkg + "/" + day,
+                m -> m + (m == 1 ? " minute" : " minutes") + " of " + app + " left today");
+    }
+
+    /** An app open only because of free time (the window or Free time now) gets a banner at each warning minute
+     *  before free time ends. */
+    private void warnIfEnding(FamilyStore store, FamilyPolicy policy, String pkg, ZonedDateTime now) {
+        if (FamilyGate.isUnlocked(this, pkg)) return;   // unlocked with the PIN: the window's end doesn't apply
         if (!policy.freeOnlyByWindow(pkg, now)) return;
         long left = policy.freeMinutesLeft(now);
-        List<Integer> marks = store.warnings();
-        for (int m : marks) {
-            if (left <= m && left > m - 1) {
-                // A Free time now gets its own key, so it warns even on a day the window already warned.
-                String key = (policy.bonusMinutesLeft(now) == left ? "bonus" + store.bonusUntil() : now.toLocalDate()) + "/" + m;
-                if (!key.equals(warnedKey)) {
-                    warnedKey = key;
-                    Log.i(TAG, "warning " + m + " min over " + pkg);
-                    showWarning("Free time ends in " + m + " minutes");
+        // A Free time now gets its own key, so it warns even on a day the window already warned.
+        String key = policy.bonusMinutesLeft(now) == left ? "bonus" + store.bonusUntil() : "free/" + now.toLocalDate();
+        warnAt(store, left, key, m -> "Free time ends in " + m + " minutes");
+    }
+
+    /** Shows the banner for the warning minute that minutesLeft falls on, once per key; true when one applies. */
+    private boolean warnAt(FamilyStore store, long minutesLeft, String key, java.util.function.IntFunction<String> text) {
+        for (int m : store.warnings()) {
+            if (minutesLeft <= m && minutesLeft > m - 1) {
+                String k = key + "/" + m;
+                if (warned.add(k)) {
+                    if (warned.size() > 100) {
+                        warned.clear();
+                        warned.add(k);
+                    }
+                    Log.i(TAG, "warning " + k);
+                    showWarning(text.apply(m));
                 }
-                return;
+                return true;
             }
+        }
+        return false;
+    }
+
+    private String label(String pkg) {
+        try {
+            android.content.pm.PackageManager pm = getPackageManager();
+            return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)));
+        } catch (Exception e) {
+            return pkg;
         }
     }
 

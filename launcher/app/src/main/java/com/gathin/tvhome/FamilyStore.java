@@ -26,7 +26,8 @@ final class FamilyStore {
     static final String BONUS_UNTIL = "bonus_until", LOCKED_NOW = "locked_now";
     static final String FREE_APPS = "free_apps", OPEN_APPS = "open_apps", WINDOW_START = "window_start", WINDOW_END = "window_end",
             WINDOW_DAYS = "window_days", WINDOW_ON = "window_on", WINDOW_SKIP = "window_skip", WARNINGS = "window_warnings", RELOCK = "relock_standby_minutes",
-            LOCKED_INPUTS = "locked_inputs", INPUTS = "inputs";
+            LOCKED_INPUTS = "locked_inputs", INPUTS = "inputs", LIMITS = "daily_limits", USAGE = "usage",
+            USAGE_DAY = "usage_day", BED_START = "bed_start", BED_END = "bed_end", BED_ON = "bed_on", BED_SKIP = "bed_skip";
 
     private final Context ctx;
     private final SharedPreferences prefs;
@@ -82,7 +83,114 @@ final class FamilyStore {
     FamilyPolicy policy() {
         long bonus = bonusUntil();
         return new FamilyPolicy(alwaysOpen(), openApps(), freeApps(), window(),
-                bonus > System.currentTimeMillis() ? java.time.Instant.ofEpochMilli(bonus) : null, lockedNow());
+                bonus > System.currentTimeMillis() ? java.time.Instant.ofEpochMilli(bonus) : null, lockedNow(),
+                bedtime(), limits(), usedToday());
+    }
+
+    // Daily limits --------------------------------------------------------------------------------------------
+
+    /** Minutes a day, by package; an app without one isn't listed. */
+    Map<String, Integer> limits() {
+        Map<String, Integer> out = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : pairs(prefs.getString(LIMITS, "")).entrySet()) {
+            try {
+                int m = Integer.parseInt(e.getValue());
+                if (m > 0) out.put(e.getKey(), m);
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return out;
+    }
+
+    /** Sets one app's daily limit in minutes; 0 removes it. */
+    void setLimit(String pkg, int minutes) {
+        Map<String, Integer> now = limits();
+        if (minutes > 0) now.put(pkg, Math.min(minutes, 1440)); else now.remove(pkg);
+        setLimits(now);
+    }
+
+    void setLimits(Map<String, Integer> limits) {
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Integer> e : limits.entrySet()) {
+            if (e.getValue() == null || e.getValue() <= 0) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(e.getKey()).append('=').append(e.getValue());
+        }
+        prefs.edit().putString(LIMITS, sb.toString()).apply();
+        FamilyCompanion.localChange(ctx);
+    }
+
+    /** Today's use in seconds by package, counted by the gatekeeper while the app is in front and the screen on. */
+    Map<String, Long> usedToday() {
+        Map<String, Long> out = new LinkedHashMap<>();
+        if (!today().toString().equals(prefs.getString(USAGE_DAY, ""))) return out;
+        for (Map.Entry<String, String> e : pairs(prefs.getString(USAGE, "")).entrySet()) {
+            try {
+                out.put(e.getKey(), Long.parseLong(e.getValue()));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return out;
+    }
+
+    /** Adds seconds to an app's use today; the first count on a new day starts the day afresh. */
+    synchronized void addUsage(String pkg, long seconds) {
+        if (pkg == null || seconds <= 0) return;
+        Map<String, Long> used = usedToday();
+        used.merge(pkg, seconds, Long::sum);
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Long> e : used.entrySet()) {
+            if (sb.length() > 0) sb.append(',');
+            sb.append(e.getKey()).append('=').append(e.getValue());
+        }
+        prefs.edit().putString(USAGE_DAY, today().toString()).putString(USAGE, sb.toString()).apply();
+    }
+
+    java.time.LocalDate today() {
+        return java.time.ZonedDateTime.now(zone()).toLocalDate();
+    }
+
+    private static Map<String, String> pairs(String csv) {
+        Map<String, String> out = new LinkedHashMap<>();
+        if (csv != null && !csv.isEmpty()) for (String line : csv.split(",")) put(out, line);
+        return out;
+    }
+
+    // Bedtime -------------------------------------------------------------------------------------------------
+
+    /** Bedtime's hours; a start equal to the end means none set. */
+    LocalTime bedStart() { return time(BED_START, R.string.family_bed_start); }
+
+    LocalTime bedEnd() { return time(BED_END, R.string.family_bed_end); }
+
+    void setBedtime(LocalTime start, LocalTime end) {
+        prefs.edit().putString(BED_START, start.toString()).putString(BED_END, end.toString()).apply();
+        FamilyCompanion.localChange(ctx);
+    }
+
+    boolean bedOn() { return prefs.getBoolean(BED_ON, true); }
+
+    void setBedOn(boolean on) { prefs.edit().putBoolean(BED_ON, on).apply(); FamilyCompanion.localChange(ctx); }
+
+    /** The one night skipped, by the date bedtime starts on; null for none. */
+    java.time.LocalDate bedSkip() {
+        String s = prefs.getString(BED_SKIP, null);
+        try {
+            return s == null ? null : java.time.LocalDate.parse(s);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    void setBedSkip(java.time.LocalDate d) {
+        if (d == null) prefs.edit().remove(BED_SKIP).apply();
+        else prefs.edit().putString(BED_SKIP, d.toString()).apply();
+        FamilyCompanion.localChange(ctx);
+    }
+
+    /** Every night: bedtime has no days of its own. */
+    FamilyPolicy.Window bedtime() {
+        return new FamilyPolicy.Window(bedStart(), bedEnd(), zone(), EnumSet.allOf(DayOfWeek.class), bedOn(), bedSkip());
     }
 
     // Free time now and Lock now ------------------------------------------------------------------------------

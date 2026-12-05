@@ -38,7 +38,7 @@ import java.util.concurrent.Executors;
 final class FamilyCompanion {
     private static final String TAG = "FamilyCompanion";
     private static final String PREFS = "family", URL_KEY = "companion_url", TOKEN = "companion_token",
-            REV = "companion_rev", DIRTY = "companion_dirty", TILES_SENT = "companion_tiles_sent", REPORTED = "companion_reported2",
+            REV = "companion_rev", DIRTY = "companion_dirty", FIELDS_SENT = "companion_fields_sent", REPORTED = "companion_reported2",
             MESSAGE = "companion_message";
     private static final long REPORT_MS = 60 * 60_000L;
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
@@ -248,9 +248,9 @@ final class FamilyCompanion {
                 p.edit().putLong(REPORTED, now).apply();
             }
         }
-        if (!p.getBoolean(TILES_SENT, false)) {
-            // Once, after the update that made input tiles a setting: the server has never heard them.
-            p.edit().putBoolean(TILES_SENT, true).putBoolean(DIRTY, true).apply();
+        if (!p.getBoolean(FIELDS_SENT, false)) {
+            // Once, after the update that added input tiles, daily limits and bedtime: the server has never heard them.
+            p.edit().putBoolean(FIELDS_SENT, true).putBoolean(DIRTY, true).apply();
         }
         if (p.getBoolean(DIRTY, false)) {
             JSONObject body = new JSONObject().put("settings", local(ctx));
@@ -380,6 +380,14 @@ final class FamilyCompanion {
                     .put("pin", lockedInputs.contains(t[0])));
         }
         s.put("inputs", tiles);
+        JSONObject limits = new JSONObject();
+        for (Map.Entry<String, Integer> e : store.limits().entrySet()) limits.put(e.getKey(), e.getValue());
+        s.put("limits", limits);
+        s.put("bed_on", store.bedOn());
+        s.put("bed_start", store.bedStart().toString());
+        s.put("bed_end", store.bedEnd().toString());
+        LocalDate bedSkip = store.bedSkip();
+        s.put("bed_skip", bedSkip == null ? JSONObject.NULL : bedSkip.toString());
         return s;
     }
 
@@ -432,6 +440,25 @@ final class FamilyCompanion {
                     boolean pin = tile.optBoolean("pin", false);
                     if (pin != store.lockedInputs().contains(t[0])) store.setInputLocked(t[0], pin);
                 }
+            }
+            JSONObject limits = s.optJSONObject("limits");
+            if (limits != null) {
+                Map<String, Integer> want = new java.util.LinkedHashMap<>();
+                for (Iterator<String> it = limits.keys(); it.hasNext(); ) {
+                    String pkg = it.next();
+                    int m = limits.optInt(pkg, 0);
+                    if (m > 0) want.put(pkg, m);
+                }
+                if (!want.equals(store.limits())) store.setLimits(want);
+            }
+            if (s.has("bed_on") && s.getBoolean("bed_on") != store.bedOn()) store.setBedOn(s.getBoolean("bed_on"));
+            if (s.has("bed_start") && s.has("bed_end")) {
+                LocalTime bs = LocalTime.parse(s.getString("bed_start")), be = LocalTime.parse(s.getString("bed_end"));
+                if (!bs.equals(store.bedStart()) || !be.equals(store.bedEnd())) store.setBedtime(bs, be);
+            }
+            if (s.has("bed_skip")) {
+                LocalDate bk = s.isNull("bed_skip") ? null : LocalDate.parse(s.getString("bed_skip"));
+                if (bk == null ? store.bedSkip() != null : !bk.equals(store.bedSkip())) store.setBedSkip(bk);
             }
             String look = s.isNull("look") ? null : s.optString("look", null);
             if (look != null && !look.equals(FamilyLooks.current(ctx)) && FamilyLooks.names(ctx).contains(look)) {

@@ -34,6 +34,10 @@
     <!-- Free-time hours. Start equal to end means none are set yet. -->
     <string name="family_window_start" translatable="false">00:00</string>
     <string name="family_window_end" translatable="false">00:00</string>
+    <!-- Bedtime: every night, everything asks for the PIN, as with Lock now. Start equal to end: none until a
+         parent sets it in the Parent area or on the page. -->
+    <string name="family_bed_start" translatable="false">00:00</string>
+    <string name="family_bed_end" translatable="false">00:00</string>
     <!-- An IANA zone such as Europe/London; empty uses the TV's own. -->
     <string name="family_window_zone" translatable="false"></string>
     <!-- ISO days, 1 = Monday ... 7 = Sunday. -->

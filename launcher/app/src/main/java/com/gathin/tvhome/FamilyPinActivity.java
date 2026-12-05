@@ -337,6 +337,14 @@ public class FamilyPinActivity extends Activity {
         if (askButton != null) askButton.setText("Ask a parent");
     }
 
+    /** Bedtime or a used-up daily limit, after the app's name; empty for the ordinary lock. */
+    private String why() {
+        String r = store.policy().reason(pkg, java.time.ZonedDateTime.now());
+        if ("bedtime".equals(r)) return " · Bedtime";
+        if ("limit".equals(r)) return " · Time's up for today";
+        return "";
+    }
+
     private void refresh() {
         long lock = store.lockoutLeft();
         switch (mode) {
@@ -350,7 +358,7 @@ public class FamilyPinActivity extends Activity {
                 break;
             default:
                 title.setText("Enter PIN");
-                subtitle.setText(getPackageName().equals(pkg) ? "Launcher settings" : appLabel(pkg));
+                subtitle.setText(getPackageName().equals(pkg) ? "Launcher settings" : appLabel(pkg) + why());
         }
         askButton.setVisibility(canAsk() ? View.VISIBLE : View.GONE);
         StringBuilder s = new StringBuilder();

@@ -10,6 +10,10 @@ parents decide what opens when:
 - **Free time:** chosen apps open without the PIN during set hours, with on-screen warnings before the time ends.
   "Free time now" grants it on the spot; one day's free time can be skipped.
 - **Always-open apps**, which never need the PIN, and **Lock the TV now**, which puts everything behind it.
+- **Bedtime:** every night, everything asks for the PIN until morning, the inputs too, with warnings before it
+  starts. One night can be skipped.
+- **Daily limits:** a number of minutes a day for any app. When they are used up, the app asks for the PIN, even
+  an always-open one, with warnings before.
 - **Input tiles** for consoles, a PC or game streaming, each opening one of the TV's inputs, with or without the
   PIN. Pick the input for each tile in the Parent area or on the page; a tile with none is hidden.
 - **Ask a parent:** the PIN screen sends the request to the parent page, so a parent can allow it from a phone

@@ -14,6 +14,8 @@ import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.Arrays;
+import java.util.HashMap;
+import java.util.Map;
 
 /** family: the free window and the lock rule. */
 public class FamilyPolicyTest {
@@ -222,5 +224,92 @@ public class FamilyPolicyTest {
         assertEquals(300_000, FamilyPin.lockoutMs(40));
         assertEquals(1, FamilyPin.lockoutLeft(1, 240_000, 240_000));
         assertEquals(0, FamilyPin.lockoutLeft(1, 240_000, 240_001));
+    }
+
+    // Bedtime and daily limits ----------------------------------------------------------------------------------
+
+    private static final String KIDS = "org.example.kids";
+
+    /** Netflix free 16:00-18:00, kids always open, bedtime 20:30-07:00, a daily limit on kids. */
+    private static FamilyPolicy evening(int kidsLimit, long kidsUsedSeconds, String bedStart, String bedEnd) {
+        Map<String, Integer> limits = new HashMap<>();
+        if (kidsLimit > 0) limits.put(KIDS, kidsLimit);
+        Map<String, Long> used = new HashMap<>();
+        used.put(KIDS, kidsUsedSeconds);
+        return new FamilyPolicy(Collections.singleton(HOME), Collections.singleton(KIDS), Collections.singleton(NETFLIX),
+                new FamilyPolicy.Window(LocalTime.parse("16:00"), LocalTime.parse("18:00"), ZONE, EnumSet.allOf(DayOfWeek.class)),
+                null, false,
+                new FamilyPolicy.Window(LocalTime.parse(bedStart), LocalTime.parse(bedEnd), ZONE, EnumSet.allOf(DayOfWeek.class)),
+                limits, used);
+    }
+
+    @Test
+    public void bedtimeLocksEverythingButTheSystem() {
+        FamilyPolicy p = evening(0, 0, "20:30", "07:00");
+        assertFalse(p.needsPin(KIDS, at("2026-12-02T20:29:59")));
+        assertTrue(p.needsPin(KIDS, at("2026-12-02T20:30:00")));
+        assertTrue(p.needsPin(KIDS, at("2026-12-03T06:59:59")));
+        assertFalse(p.needsPin(KIDS, at("2026-12-03T07:00:00")));
+        assertFalse(p.needsPin(HOME, at("2026-12-02T23:00:00")));
+        assertEquals("bedtime", p.reason(KIDS, at("2026-12-02T23:00:00")));
+    }
+
+    @Test
+    public void bedtimeBeatsFreeTime() {
+        FamilyPolicy p = evening(0, 0, "17:00", "07:00");
+        assertFalse(p.needsPin(NETFLIX, at("2026-12-02T16:59:00")));
+        assertTrue(p.needsPin(NETFLIX, at("2026-12-02T17:00:00")));
+        assertFalse(p.freeOnlyByWindow(NETFLIX, at("2026-12-02T17:30:00")));
+    }
+
+    @Test
+    public void noBedtimeWhenTheHoursAreEqual() {
+        FamilyPolicy p = evening(0, 0, "00:00", "00:00");
+        assertFalse(p.needsPin(KIDS, at("2026-12-02T23:00:00")));
+        assertEquals(-1, p.bedtimeMinutesAway(at("2026-12-02T23:00:00")));
+    }
+
+    @Test
+    public void bedtimeWarnsWithinTheHour() {
+        FamilyPolicy p = evening(0, 0, "20:30", "07:00");
+        assertEquals(-1, p.bedtimeMinutesAway(at("2026-12-02T19:29:00")));
+        assertEquals(60, p.bedtimeMinutesAway(at("2026-12-02T19:30:00")));
+        assertEquals(5, p.bedtimeMinutesAway(at("2026-12-02T20:25:00")));
+        assertEquals(1, p.bedtimeMinutesAway(at("2026-12-02T20:29:30")));
+        assertEquals(-1, p.bedtimeMinutesAway(at("2026-12-02T21:00:00")));   // under way
+    }
+
+    @Test
+    public void skippedBedtimeNeitherLocksNorWarns() {
+        FamilyPolicy.Window bed = new FamilyPolicy.Window(LocalTime.parse("20:30"), LocalTime.parse("07:00"), ZONE,
+                EnumSet.allOf(DayOfWeek.class), true, java.time.LocalDate.parse("2026-12-02"));
+        assertFalse(bed.contains(at("2026-12-02T22:00:00")));
+        assertFalse(bed.contains(at("2026-12-03T06:00:00")));   // the skipped night runs into the morning
+        assertEquals(-1, bed.minutesUntilStart(at("2026-12-02T20:25:00")));
+        assertTrue(bed.contains(at("2026-12-03T21:00:00")));
+    }
+
+    @Test
+    public void dailyLimitLocksAnOpenAppOnceUsed() {
+        assertFalse(evening(60, 59 * 60 + 59, "00:00", "00:00").needsPin(KIDS, at("2026-12-02T12:00:00")));
+        FamilyPolicy over = evening(60, 60 * 60, "00:00", "00:00");
+        assertTrue(over.needsPin(KIDS, at("2026-12-02T12:00:00")));
+        assertEquals("limit", over.reason(KIDS, at("2026-12-02T12:00:00")));
+    }
+
+    @Test
+    public void dailyLimitCountsDown() {
+        FamilyPolicy p = evening(30, 25 * 60, "00:00", "00:00");
+        assertEquals(5 * 60, p.limitSecondsLeft(KIDS));
+        assertEquals(-1, p.limitSecondsLeft(NETFLIX));
+        assertFalse(p.overLimit(NETFLIX));
+    }
+
+    @Test
+    public void lockNowStillSaysLocked() {
+        FamilyPolicy p = new FamilyPolicy(Collections.singleton(HOME), Collections.singleton(KIDS),
+                Collections.emptySet(), null, null, true);
+        assertEquals("locked", p.reason(KIDS, at("2026-12-02T12:00:00")));
+        assertEquals(null, p.reason(HOME, at("2026-12-02T12:00:00")));
     }
 }

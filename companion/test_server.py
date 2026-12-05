@@ -1,5 +1,6 @@
 """The parent login and the TV token, against a real server on a free port: python3 -m unittest test_server"""
 import http.client
+import json
 import os
 import tempfile
 import threading
@@ -115,6 +116,36 @@ class InputTiles(unittest.TestCase):
         for bad in ({"tv": {"input": "HW1"}}, {"xbox": {"input": "../x y"}}, {"xbox": "HW15"}, ["xbox"]):
             with self.assertRaises(ValueError):
                 server.validate({"inputs": bad})
+
+
+class LimitsAndBedtime(unittest.TestCase):
+    def test_limits_are_checked(self):
+        self.assertEqual(server.validate({"limits": {"org.example.kids": 60}})["limits"], {"org.example.kids": 60})
+        self.assertIsNone(server.validate({})["limits"])
+        for bad in ({"org.example.kids": 0}, {"org.example.kids": 1441}, {"org.example.kids": "60"},
+                    {"org.example.kids": True}, {"not a package": 60}, []):
+            with self.assertRaises(ValueError):
+                server.validate({"limits": bad})
+
+    def test_bedtime_is_checked(self):
+        v = server.validate({"bed_start": "20:30", "bed_end": "07:00", "bed_skip": "2026-12-05"})
+        self.assertEqual((v["bed_on"], v["bed_start"], v["bed_end"], v["bed_skip"]), (True, "20:30", "07:00", "2026-12-05"))
+        self.assertEqual(server.validate({})["bed_start"], server.validate({})["bed_end"])   # none set
+        for bad in ({"bed_start": "8pm"}, {"bed_end": "25:00"}, {"bed_skip": "tonight"}):
+            with self.assertRaises(ValueError):
+                server.validate(bad)
+
+
+class TrustProxyUsed(Base):
+    trust = True
+
+    def test_status_carries_todays_minutes(self):
+        tv = {"Authorization": "Bearer tv-secret", "Content-Type": "application/json"}
+        body = json.dumps({"screen": True, "pkg": "org.example.kids", "label": "Kids",
+                           "used": {"org.example.kids": 23, "bad pkg": 5, "org.example.other": -1}})
+        self.assertEqual(self.req("PUT", "/tv/status", body, tv).status, 200)
+        state = json.loads(self.req("GET", "/api/state").data)
+        self.assertEqual(state["status"]["used"], {"org.example.kids": 23})
 
 
 class TrustProxy(Base):

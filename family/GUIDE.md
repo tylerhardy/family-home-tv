@@ -12,7 +12,8 @@ here is in the **Parent** tile on the TV, behind the PIN, and on the parent page
    - **Open**: never asks. Good for learning apps and music.
 3. Set the **free time** hours: **Start earlier** and **Start later**, **End earlier** and **End later** move them.
    Free time is the same every day.
-4. Open **Input tiles** if you have a console, a PC or a game-streaming box on an HDMI input. Give each tile its
+4. Optionally, set a **Bedtime** and **Daily limits** (below).
+5. Open **Input tiles** if you have a console, a PC or a game-streaming box on an HDMI input. Give each tile its
    input, and choose whether it needs the PIN. A tile set to nothing doesn't show on Home.
 
 ## Every day
@@ -20,7 +21,12 @@ here is in the **Parent** tile on the TV, behind the PIN, and on the parent page
 - **Free time** starts and ends by itself. The TV warns on screen before it ends.
 - **Free time now** grants free time on the spot, for 30 minutes to 2 hours: after chores, on a sick day.
 - **Skip the next free time** cancels one day's, without changing the hours.
-- **Lock TV now** puts everything behind the PIN, Open apps too, until you unlock it.
+- **Lock TV now** puts everything behind the PIN, Open apps and the inputs too, until you unlock it.
+- **Bedtime** does the same every night, from the hours you set until morning, with warnings before it starts. Any
+  PIN unlock from before bedtime ends when it starts. **Skip the next bedtime** lets one night run late.
+- **Daily limits** give an app a number of minutes a day, counted while it is on screen. The TV warns before they
+  run out; after that, the app asks for the PIN until midnight, even an Open app. Typing the PIN lets it run on
+  for that visit.
 - **Ask a parent**: on the PIN screen, a child can press it instead of guessing. The request appears on the parent
   page, and you allow it from your phone.
 
@@ -37,7 +43,7 @@ The page does what the Parent tile does, from your phone, plus a few things only
 |---|---|
 | Now | What is on the TV, a snapshot of the screen, Lock the TV, Free time now, and a message to the screen ("Dinner in 5 minutes") |
 | Remote | A full remote, a volume limit, an input switch without the PIN, and a sleep timer that warns at 5 and 1 minutes |
-| Rules | Free time, app locks and input tiles |
+| Rules | Free time, app locks, bedtime, daily limits (with today's minutes) and input tiles |
 | Activity | Screen time today by app, the last 7 days, and a log of what happened |
 | TV | The theme, Relock after standby, and when the TV last checked in |
 

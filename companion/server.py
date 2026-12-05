@@ -91,6 +91,11 @@ DEFAULTS = {
     "sleep_at": None,             # sleep timer: an ISO instant the TV turns itself off at, or null
     "inputs": None,               # input tiles: {tile: {"input": the TV's input id suffix or null, "pin": bool}};
                                   # null until the TV sends them
+    "limits": None,               # daily limits: {package: minutes a day}; null until the TV sends them
+    "bed_on": True,               # bedtime: every night from bed_start to bed_end everything asks for the PIN
+    "bed_start": "00:00",         # start equal to end: no bedtime set
+    "bed_end": "00:00",
+    "bed_skip": None,             # YYYY-MM-DD, the night (by its start date) bedtime is skipped
 }
 COMMANDS = ("home", "off", "on", "volume", "mute", "unmute", "input", "menu", "sources")
 # Remote keys the TV's remote service drops (its key map lacks them) or never sends: the launcher opens their
@@ -429,6 +434,28 @@ def validate(s):
             clean[key] = {"input": src, "pin": bool(t.get("pin", False))}
         tiles = clean
     out["inputs"] = tiles
+    limits = s.get("limits")
+    if limits is not None:
+        if not isinstance(limits, dict) or len(limits) > 500:
+            raise ValueError("limits must be an object")
+        for pkg, m in limits.items():
+            if not PKG.match(pkg) or not isinstance(m, int) or isinstance(m, bool) or not 1 <= m <= 1440:
+                raise ValueError(f"limits[{pkg!r}] must be 1 to 1440 minutes")
+        limits = dict(limits)
+    out["limits"] = limits
+    out["bed_on"] = bool(s.get("bed_on", True))
+    for k in ("bed_start", "bed_end"):
+        v = s.get(k, DEFAULTS[k])
+        if not isinstance(v, str) or not HHMM.match(v):
+            raise ValueError(f"{k} must be HH:MM")
+        out[k] = v
+    bskip = s.get("bed_skip")
+    if bskip is not None:
+        try:
+            dt.date.fromisoformat(bskip)
+        except (TypeError, ValueError):
+            raise ValueError("bed_skip must be YYYY-MM-DD or null")
+    out["bed_skip"] = bskip
     return out
 
 
@@ -603,7 +630,7 @@ class Handler(BaseHTTPRequestHandler):
         st = Handler.status
         if not st:
             return None
-        out = {k: st.get(k) for k in ("screen", "pkg", "label", "title", "sub", "playing", "volume", "muted")}
+        out = {k: st.get(k) for k in ("screen", "pkg", "label", "title", "sub", "playing", "volume", "muted", "used")}
         iso = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat(timespec="seconds")
         out["seen"], out["since"] = iso(st["seen"]), iso(st["since"])
         out["stale"] = time.time() - st["seen"] > STALE_S
@@ -907,6 +934,9 @@ class Handler(BaseHTTPRequestHandler):
                       "playing": None if playing is None else bool(playing),
                       "volume": data.get("volume") if isinstance(data.get("volume"), int) else None,
                       "muted": None if data.get("muted") is None else bool(data.get("muted"))}
+                used = data.get("used")
+                st["used"] = ({k: v for k, v in list(used.items())[:200] if PKG.match(str(k)) and isinstance(v, int)
+                               and 0 <= v <= 1440} if isinstance(used, dict) else {})
                 t = time.time()
                 with LOCK:
                     old = Handler.status

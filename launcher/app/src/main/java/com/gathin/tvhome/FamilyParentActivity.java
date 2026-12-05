@@ -37,7 +37,8 @@ public class FamilyParentActivity extends Activity {
     private static final long SESSION_MS = 10 * 60_000L;
     private static long sessionFrom = -1;
 
-    private static final int MAIN = 0, APPS = 1, APP_LOCKS = 2, WINDOW = 3, INPUTS = 4, THEMES = 5, FREE_NOW = 6;
+    private static final int MAIN = 0, APPS = 1, APP_LOCKS = 2, WINDOW = 3, INPUTS = 4, THEMES = 5, FREE_NOW = 6, BEDTIME = 7, LIMITS = 8;
+    private static final int[] LIMIT_CHOICES = {0, 15, 30, 45, 60, 90, 120, 180};
     private static final String[] ACCESS_TEXT = {"PIN", "free time", "always open"};
     private static final int[] RELOCK_CHOICES = {5, 15, 30, 60, 120, 240};
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("h:mm a", Locale.US);
@@ -120,6 +121,8 @@ public class FamilyParentActivity extends Activity {
             case INPUTS: renderInputs(); break;
             case THEMES: renderThemes(); break;
             case FREE_NOW: renderFreeNow(); break;
+            case BEDTIME: renderBedtime(); break;
+            case LIMITS: renderLimits(); break;
             default: renderMain();
         }
         renderedScreen = screen;
@@ -138,6 +141,8 @@ public class FamilyParentActivity extends Activity {
         row("Free time now: " + freeNowText(), () -> show(FREE_NOW));
         row("Free time: " + windowText(), () -> show(WINDOW));
         row("App locks", () -> showLocks(MAIN));
+        row("Bedtime: " + bedText(), () -> show(BEDTIME));
+        row("Daily limits (" + store.limits().size() + ")", () -> show(LIMITS));
         row("Relock after standby: " + store.relockMinutes() + " min", this::cycleRelock);
         row("Input tiles", () -> show(INPUTS));
         row("Change PIN", () -> startActivity(FamilyPinActivity.forSet(this)));
@@ -210,6 +215,99 @@ public class FamilyParentActivity extends Activity {
         row("End later (" + end.plusMinutes(30).format(CLOCK) + ")", () -> setWindow(start, end.plusMinutes(30)));
         row("Apps free in this time (" + store.freeApps().size() + ")", () -> showLocks(WINDOW));
         note("Every day, " + store.zone().getId() + ". Warnings " + android.text.TextUtils.join(", ", store.warnings()) + " minutes before the end.");
+    }
+
+    /** "8:30 PM to 7:00 AM", with "(off)" or the night skipped; "off" when no hours are set. */
+    private String bedText() {
+        LocalTime s = store.bedStart(), e = store.bedEnd();
+        if (s.equals(e)) return "off";
+        String t = s.format(CLOCK) + " to " + e.format(CLOCK);
+        if (!store.bedOn()) return t + " (off)";
+        java.time.LocalDate skip = store.bedSkip();
+        if (skip != null && !skip.isBefore(java.time.LocalDate.now(store.zone()))) {
+            return t + " (skipping " + DateTimeFormatter.ofPattern("EEE", Locale.US).format(skip) + ")";
+        }
+        return t;
+    }
+
+    /** Bedtime: every night, everything asks for the PIN, as with Lock TV now. */
+    private void renderBedtime() {
+        heading.setText("Bedtime: " + bedText());
+        LocalTime start = store.bedStart(), end = store.bedEnd();
+        if (start.equals(end)) {
+            row("Set bedtime: 8:30 PM to 7:00 AM", () -> {
+                store.setBedtime(LocalTime.of(20, 30), LocalTime.of(7, 0));
+                render();
+            });
+            note("Every night, everything asks for the PIN from bedtime until morning. Change the hours after.");
+            return;
+        }
+        boolean on = store.bedOn();
+        row(on ? "Bedtime is ON  (turn off)" : "Bedtime is OFF  (turn on)", () -> {
+            store.setBedOn(!on);
+            render();
+        });
+        if (on) {
+            java.time.LocalDate skip = store.bedSkip(), next = store.bedtime().nextStartDate(ZonedDateTime.now());
+            if (skip != null && !skip.isBefore(java.time.LocalDate.now(store.zone()))) {
+                row("Skipping " + DAY.format(skip) + "  (undo)", () -> {
+                    store.setBedSkip(null);
+                    render();
+                });
+            } else if (next != null) {
+                row("Skip the next bedtime (" + DAY.format(next) + ")", () -> {
+                    store.setBedSkip(next);
+                    render();
+                });
+            }
+        }
+        row("Start earlier (" + start.minusMinutes(15).format(CLOCK) + ")", () -> setBed(start.minusMinutes(15), end));
+        row("Start later (" + start.plusMinutes(15).format(CLOCK) + ")", () -> setBed(start.plusMinutes(15), end));
+        row("End earlier (" + end.minusMinutes(15).format(CLOCK) + ")", () -> setBed(start, end.minusMinutes(15)));
+        row("End later (" + end.plusMinutes(15).format(CLOCK) + ")", () -> setBed(start, end.plusMinutes(15)));
+        row("No bedtime (clear the hours)", () -> setBed(LocalTime.MIDNIGHT, LocalTime.MIDNIGHT));
+        note("Every night, " + store.zone().getId() + ". Everything asks for the PIN, Always open apps and the inputs too; "
+                + "a PIN unlock from before ends when it starts. Warnings " + android.text.TextUtils.join(", ", store.warnings())
+                + " minutes ahead.");
+    }
+
+    private void setBed(LocalTime start, LocalTime end) {
+        store.setBedtime(start, end);
+        render();
+    }
+
+    /** Each app's daily limit; OK moves it to the next choice. Today's use shows beside it. */
+    private void renderLimits() {
+        heading.setText("Daily limits");
+        PackageManager pm = getPackageManager();
+        Set<String> always = store.alwaysOpen();
+        java.util.Map<String, Integer> limits = store.limits();
+        java.util.Map<String, Long> used = store.usedToday();
+        for (ResolveInfo ri : leanbackApps()) {
+            String pkg = ri.activityInfo.packageName;
+            if (always.contains(pkg)) continue;
+            Integer limit = limits.get(pkg);
+            Long sec = used.get(pkg);
+            long u = sec == null ? 0 : sec / 60;
+            String text = ri.loadLabel(pm) + ": " + (limit == null ? "no limit"
+                    : hm(limit) + " a day  (" + (u >= limit ? "used up today" : hm(u) + " used today") + ")");
+            row(text, () -> {
+                int now = limit == null ? 0 : limit, next = LIMIT_CHOICES[0];
+                for (int i = 0; i < LIMIT_CHOICES.length; i++) {
+                    if (LIMIT_CHOICES[i] == now) next = LIMIT_CHOICES[(i + 1) % LIMIT_CHOICES.length];
+                }
+                store.setLimit(pkg, next);
+                render();
+                focusRow(pkg);
+            });
+        }
+        note("When an app's time for the day is used up, it asks for the PIN, even an Always open app. The time counts "
+                + "while the app is on screen, and the day starts at midnight.");
+    }
+
+    private static String hm(long m) {
+        if (m < 60) return m + " min";
+        return m / 60 + " h" + (m % 60 == 0 ? "" : " " + m % 60 + " min");
     }
 
     /** Each app: PIN, free time, or always open; OK moves it to the next. */

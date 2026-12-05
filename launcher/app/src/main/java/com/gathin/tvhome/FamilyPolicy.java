@@ -8,14 +8,17 @@ import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 /**
  * family: the lock rules, free of Android classes so they can be unit-tested.
  *
  * Everything is locked unless it is always open, or it is a free-window app and the clock is inside the
- * window. An unlock with the PIN is for one app and one visit (FamilyUnlocks), so it is not held here.
+ * window. Bedtime locks everything as Lock now does, and an app with a daily limit locks once today's use reaches
+ * it, even an always-open one. An unlock with the PIN is for one app and one visit (FamilyUnlocks), so it is not held here.
  */
 final class FamilyPolicy {
 
@@ -76,6 +79,24 @@ final class FamilyPolicy {
             return null;
         }
 
+        /**
+         * Minutes until the next occurrence starts, rounded up, when it starts within the hour; -1 otherwise, inside
+         * one, or for a skipped or switched-off window. For the warnings before bedtime.
+         */
+        long minutesUntilStart(ZonedDateTime when) {
+            if (!enabled || start.equals(end) || contains(when)) return -1;
+            ZonedDateTime local = when.withZoneSameInstant(zone);
+            for (int i = 0; i <= 1; i++) {
+                LocalDate d = local.toLocalDate().plusDays(i);
+                if (!days.contains(d.getDayOfWeek()) || d.equals(skip)) continue;
+                ZonedDateTime at = d.atTime(start).atZone(zone);
+                if (!at.isAfter(local)) continue;
+                long seconds = java.time.Duration.between(local, at).getSeconds();
+                return seconds <= 3600 ? (seconds + 59) / 60 : -1;
+            }
+            return -1;
+        }
+
         /** Minutes until the window closes, or -1 when outside it. Rounded up, so 07:59:01 gives 1. */
         long minutesLeft(ZonedDateTime when) {
             if (!contains(when)) return -1;
@@ -97,6 +118,12 @@ final class FamilyPolicy {
     final Instant bonusUntil;
     /** Lock now: everything but the system's overlays needs the PIN until the parent unlocks. */
     final boolean locked;
+    /** Bedtime: a daily window in which everything needs the PIN, as with Lock now; null for none. */
+    final Window bedtime;
+    /** Daily limits in minutes, by package. */
+    final Map<String, Integer> limits;
+    /** Today's use in seconds, by package. */
+    final Map<String, Long> used;
 
     FamilyPolicy(Set<String> alwaysOpen, Set<String> freeApps, Window window) {
         this(alwaysOpen, Collections.emptySet(), freeApps, window, null, false);
@@ -104,6 +131,16 @@ final class FamilyPolicy {
 
     FamilyPolicy(Set<String> alwaysOpen, Set<String> openApps, Set<String> freeApps, Window window,
                  Instant bonusUntil, boolean locked) {
+        this(alwaysOpen, openApps, freeApps, window, bonusUntil, locked, null, Collections.emptyMap(),
+                Collections.emptyMap());
+    }
+
+    FamilyPolicy(Set<String> alwaysOpen, Set<String> openApps, Set<String> freeApps, Window window,
+                 Instant bonusUntil, boolean locked, Window bedtime, Map<String, Integer> limits,
+                 Map<String, Long> used) {
+        this.bedtime = bedtime;
+        this.limits = Collections.unmodifiableMap(new HashMap<>(limits));
+        this.used = Collections.unmodifiableMap(new HashMap<>(used));
         this.alwaysOpen = Collections.unmodifiableSet(new HashSet<>(alwaysOpen));
         this.openApps = Collections.unmodifiableSet(new HashSet<>(openApps));
         this.freeApps = Collections.unmodifiableSet(new HashSet<>(freeApps));
@@ -115,9 +152,40 @@ final class FamilyPolicy {
     /** True when opening this package needs the PIN at this moment. */
     boolean needsPin(String pkg, ZonedDateTime now) {
         if (pkg == null || alwaysOpen.contains(pkg)) return false;
-        if (locked) return true;
+        if (locked || bedtimeNow(now) || overLimit(pkg)) return true;
         if (openApps.contains(pkg)) return false;
         return !(freeApps.contains(pkg) && freeNow(now));
+    }
+
+    /** Why this package needs the PIN now, for the PIN screen: "bedtime", "limit", "locked", "pin", or null. */
+    String reason(String pkg, ZonedDateTime now) {
+        if (!needsPin(pkg, now)) return null;
+        if (locked) return "locked";
+        if (bedtimeNow(now)) return "bedtime";
+        if (overLimit(pkg)) return "limit";
+        return "pin";
+    }
+
+    boolean bedtimeNow(ZonedDateTime now) {
+        return bedtime != null && bedtime.contains(now);
+    }
+
+    /** Minutes until bedtime starts, when within the hour; -1 otherwise. */
+    long bedtimeMinutesAway(ZonedDateTime now) {
+        return bedtime == null ? -1 : bedtime.minutesUntilStart(now);
+    }
+
+    /** The package has a daily limit and today's use has reached it. */
+    boolean overLimit(String pkg) {
+        return limitSecondsLeft(pkg) == 0;
+    }
+
+    /** Seconds of the daily limit left today, 0 once used up; -1 for a package without a limit. */
+    long limitSecondsLeft(String pkg) {
+        Integer limit = pkg == null ? null : limits.get(pkg);
+        if (limit == null || limit <= 0) return -1;
+        Long u = used.get(pkg);
+        return Math.max(0, limit * 60L - (u == null ? 0 : u));
     }
 
     /** Free time is on now: the daily window, or a free time started on the spot. */
@@ -140,7 +208,8 @@ final class FamilyPolicy {
 
     /** True when the package opens freely only because of free time, so it locks when free time ends. */
     boolean freeOnlyByWindow(String pkg, ZonedDateTime now) {
-        return pkg != null && !alwaysOpen.contains(pkg) && !locked && !openApps.contains(pkg)
+        return pkg != null && !alwaysOpen.contains(pkg) && !locked && !bedtimeNow(now) && !overLimit(pkg)
+                && !openApps.contains(pkg)
                 && freeApps.contains(pkg) && freeNow(now);
     }
 }
