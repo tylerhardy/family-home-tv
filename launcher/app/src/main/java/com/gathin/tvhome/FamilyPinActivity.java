@@ -9,6 +9,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
+import android.util.Log;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
@@ -256,6 +257,7 @@ public class FamilyPinActivity extends Activity {
         if (pkg == null || getPackageName().equals(pkg) || FamilyTileActivity.TV_APP.equals(pkg)) return;
         if (FamilyGate.needsPin(this, pkg)) return;
         endAsk(true);
+        if (mode == MODE_COVER) reopen();
         if (mode == MODE_LAUNCH && target != null) {
             try {
                 startActivity(target);
@@ -489,7 +491,10 @@ public class FamilyPinActivity extends Activity {
                 break;
             case MODE_COVER:
                 if (getPackageName().equals(pkg)) FamilyParentActivity.openSession();   // launcher settings
-                else if (pkg != null) FamilyGate.grant(pkg);
+                else if (pkg != null) {
+                    FamilyGate.grant(pkg);
+                    reopen();
+                }
                 break;
             default:
                 if (pkg != null) FamilyGate.grant(pkg);
@@ -503,6 +508,23 @@ public class FamilyPinActivity extends Activity {
                 }
         }
         finish();
+    }
+
+    /**
+     * Brings the covered app back in front. Finishing alone isn't enough: many apps (PBS KIDS Video among them) close
+     * their own screen as soon as the cover hides it, and the TV then falls back to Home after a correct PIN. Its
+     * launch intent resumes the app's task when it is still there and starts it when it isn't. Not for the TV app,
+     * whose launch intent can switch the input.
+     */
+    private void reopen() {
+        if (pkg == null || getPackageName().equals(pkg) || FamilyTileActivity.TV_APP.equals(pkg)) return;
+        Intent open = OpenOnStart.intent(getPackageManager(), pkg);
+        if (open == null) return;
+        try {
+            startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (RuntimeException e) {
+            Log.w("FamilyPin", "can't reopen " + pkg, e);
+        }
     }
 
     private void goHome() {
