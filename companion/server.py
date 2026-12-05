@@ -464,6 +464,8 @@ class Store:
         self.path = path
         if path.exists():
             self.doc = json.loads(path.read_text())
+            # A field added since this file was written reads as its default, not as missing.
+            self.doc["settings"] = {**DEFAULTS, **self.doc.get("settings", {})}
         else:
             self.doc = {"rev": 0, "updated": None, "by": None, "settings": dict(DEFAULTS),
                         "tv": {"apps": [], "looks": [], "seen": None, "rev": None}}

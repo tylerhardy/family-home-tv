@@ -136,6 +136,18 @@ class LimitsAndBedtime(unittest.TestCase):
                 server.validate(bad)
 
 
+class OldDocument(unittest.TestCase):
+    def test_fields_added_later_read_as_defaults(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "state.json"
+            path.write_text(json.dumps({"rev": 3, "updated": None, "by": None, "settings": {"locked": True},
+                                        "tv": {"apps": [], "looks": [], "seen": None, "rev": None}}))
+            st = server.Store(path)
+            self.assertTrue(st.doc["settings"]["locked"])
+            self.assertIsNone(st.doc["settings"]["limits"])
+            self.assertEqual(st.doc["settings"]["bed_start"], "00:00")
+
+
 class TrustProxyUsed(Base):
     trust = True
 

@@ -402,7 +402,7 @@ const hm = m => m < 60 ? m + " min" : Math.floor(m / 60) + " h" + (m % 60 ? " " 
 function renderLimits(s, tv) {
   const box = $("limits"); box.replaceChildren();
   const list = tv.apps.filter(a => !a.always);
-  if (s.limits === null || !list.length) {
+  if (s.limits == null || !list.length) {
     box.innerHTML = '<div class="sub">Appears once the TV runs a launcher with daily limits and has connected.</div>'; return;
   }
   const used = (doc.status && doc.status.used) || {};
@@ -427,7 +427,7 @@ function renderLimits(s, tv) {
 }
 
 function renderBedtime(s) {
-  const ready = s.limits !== null, set = s.bed_start !== s.bed_end;
+  const ready = s.limits != null, set = s.bed_start !== s.bed_end;
   $("bed_on").setAttribute("aria-checked", !!s.bed_on);
   $("bed-sub").textContent = !set ? "no hours set" : `${fmt12(s.bed_start)} to ${fmt12(s.bed_end)}, every night`;
   $("bed_start").value = s.bed_start; $("bed_end").value = s.bed_end;
