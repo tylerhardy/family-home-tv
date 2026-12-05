@@ -24,6 +24,8 @@ services:
       TV_IP: "192.168.1.50"           # your TV's address, for the remote and turning it on
       # TV_MAC: "aa:bb:cc:dd:ee:ff"   # optional: Wake-on-LAN for a TV in deep standby
       # TRUST_PROXY_AUTH: "1"         # only behind forward auth (Authelia and the like); see the README
+      # NTFY_URL: "https://ntfy.sh/pick-a-long-random-topic"   # optional phone alerts; see the README
+      # PAGE_URL: "https://tv.example.com"                     # so an alert opens the page
       PYTHONDONTWRITEBYTECODE: "1"
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=3)"]

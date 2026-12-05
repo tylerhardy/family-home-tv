@@ -1,6 +1,8 @@
 """The parent login and the TV token, against a real server on a free port: python3 -m unittest test_server"""
 import http.client
 import json
+import time
+import http.server
 import os
 import tempfile
 import threading
@@ -158,6 +160,70 @@ class TrustProxyUsed(Base):
         self.assertEqual(self.req("PUT", "/tv/status", body, tv).status, 200)
         state = json.loads(self.req("GET", "/api/state").data)
         self.assertEqual(state["status"]["used"], {"org.example.kids": 23})
+
+
+class Alerts(unittest.TestCase):
+    """Discord and ntfy receive the same alert, in their own shapes; events not chosen send nothing."""
+
+    def setUp(self):
+        self.got = []
+        test = self
+
+        class Catch(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                test.got.append((self.path, self.headers.get("Authorization"), body))
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+
+        self.catch = http.server.HTTPServer(("127.0.0.1", 0), Catch)
+        threading.Thread(target=self.catch.serve_forever, daemon=True).start()
+        self.addCleanup(self.catch.shutdown)
+        self.base = f"http://127.0.0.1:{self.catch.server_port}"
+
+    def wait(self, n):
+        for _ in range(50):
+            if len(self.got) >= n:
+                return
+            time.sleep(0.05)
+
+    def test_discord_and_ntfy(self):
+        n = server.Notifier(self.base + "/hook", self.base + "/kids-tv-topic", "tk", "https://tv.example")
+        n.send("ask", "The TV is asking for a parent", "Netflix: allow it or not on the page.", 4, ("tv",))
+        self.wait(2)
+        by = {p: (auth, b) for p, auth, b in self.got}
+        self.assertIn("**The TV is asking for a parent**", by["/hook"][1]["content"])
+        self.assertEqual(by["/hook"][1]["allowed_mentions"], {"parse": []})
+        auth, nt = by[""] if "" in by else by["/"]
+        self.assertEqual(auth, "Bearer tk")
+        self.assertEqual((nt["topic"], nt["priority"], nt["click"]), ("kids-tv-topic", 4, "https://tv.example"))
+
+    def test_tv_lockout_and_ask_reach_the_phone(self):
+        httpd, _ = start(False)
+        self.addCleanup(httpd.shutdown)
+        old = server.Handler.notifier
+        server.Handler.notifier = server.Notifier(None, self.base + "/topic")
+        self.addCleanup(setattr, server.Handler, "notifier", old)
+        tv = {"Authorization": "Bearer tv-secret", "Content-Type": "application/json", "Host": "tv.example"}
+        c = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=5)
+        c.request("PUT", "/tv/event", json.dumps({"kind": "lockout", "label": "Netflix", "minutes": 2}), tv)
+        self.assertEqual(c.getresponse().read() and 200, 200)
+        c.request("PUT", "/tv/ask", json.dumps({"id": "abcdef12", "pkg": "com.netflix.ninja", "label": "Netflix",
+                                                "asked": True}), tv)
+        c.getresponse().read()
+        self.wait(2)
+        titles = sorted(b["title"] for _, _, b in self.got)
+        self.assertEqual(titles, ["The TV is asking for a parent", "Wrong PIN too often on the TV"])
+
+    def test_events_not_chosen_are_quiet(self):
+        n = server.Notifier(None, self.base + "/t", events=("ask",))
+        n.send("lockout", "x", "y")
+        time.sleep(0.3)
+        self.assertEqual(self.got, [])
+        self.assertEqual(server.Notifier().channels(), [])
 
 
 class TrustProxy(Base):

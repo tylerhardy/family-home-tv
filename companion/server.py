@@ -17,8 +17,8 @@ Two kinds of caller, told apart by path:
 
 PIN requests: while a PIN screen is open the TV registers it (PUT /tv/ask) and polls GET /tv/ask?id=... every 2 s,
 so a parent can Allow it from the page (PUT /api/ask) without typing the PIN in front of the children. "Ask a parent"
-on that screen sends the same id with asked=true, which also posts to Discord when DISCORD_WEBHOOK_FILE names a
-webhook (at most once per PING_GAP seconds). Leaving the screen cancels it (DELETE /tv/ask?id=...); a request the TV
+on that screen sends the same id with asked=true, which also sends a phone alert through Discord or ntfy when
+either is set up (at most once per PING_GAP seconds; see Notifier). Leaving the screen cancels it (DELETE /tv/ask?id=...); a request the TV
 stops polling for ASK_STALE seconds lapses. One request at a time, the newest wins; an Allow is good for that one
 request. In memory only: a restart drops them, and the PIN still works.
 
@@ -344,18 +344,49 @@ def wake_on_lan(mac, ip=None):
         pass
 
 
-def ping_discord(url, label, page):
-    """Best effort, off the request thread: a failed post never blocks the TV."""
-    def post():
-        body = json.dumps({"content": f"📺 The TV is asking for a parent: **{label}**. Allow or not: {page}",
-                           "allowed_mentions": {"parse": []}}).encode()
-        req = urllib.request.Request(url, data=body, method="POST",
-                                     headers={"Content-Type": "application/json", "User-Agent": "tv-companion"})
+class Notifier:
+    """Phone alerts, best effort and off the request thread: a failed post never blocks the TV.
+
+    Discord: DISCORD_WEBHOOK_FILE names a file holding a channel webhook URL. ntfy (ntfy.sh or your own server):
+    NTFY_URL is the topic URL, such as https://ntfy.sh/a-long-random-topic, and NTFY_TOKEN_FILE optionally names a
+    file holding an access token. NOTIFY_EVENTS picks what is sent: ask (a child pressed Ask a parent) and lockout
+    (too many wrong PINs); both by default.
+    """
+    EVENTS = ("ask", "lockout")
+
+    def __init__(self, discord=None, ntfy=None, ntfy_token=None, page=None, events=EVENTS):
+        self.discord, self.ntfy, self.ntfy_token, self.page = discord, ntfy, ntfy_token, page
+        self.events = set(events)
+
+    def channels(self):
+        return [n for n, on in (("Discord", self.discord), ("ntfy", self.ntfy)) if on]
+
+    def send(self, event, title, text, priority=3, tags=()):
+        if event not in self.events or not self.channels():
+            return
+        threading.Thread(target=self._post, args=(title, text, priority, tags), daemon=True).start()
+
+    def _post(self, title, text, priority, tags):
+        page = self.page if self.page and self.page.startswith("http") else None
+        if self.discord:
+            body = {"content": f"📺 **{title}** {text}" + (f" {page}" if page else ""), "allowed_mentions": {"parse": []}}
+            self._call("discord", self.discord, body, {})
+        if self.ntfy:
+            base, _, topic = self.ntfy.rstrip("/").rpartition("/")
+            body = {"topic": topic, "title": title, "message": text, "priority": priority, "tags": list(tags)}
+            if page:
+                body["click"] = page
+            headers = {"Authorization": "Bearer " + self.ntfy_token} if self.ntfy_token else {}
+            self._call("ntfy", base, body, headers)
+
+    @staticmethod
+    def _call(name, url, body, headers):
+        req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
+                                     headers={"Content-Type": "application/json", "User-Agent": "tv-companion"} | headers)
         try:
             urllib.request.urlopen(req, timeout=10).close()
         except Exception as e:
-            sys.stderr.write("discord ping failed: %s\n" % type(e).__name__)
-    threading.Thread(target=post, daemon=True).start()
+            sys.stderr.write("%s alert failed: %s\n" % (name, type(e).__name__))
 
 
 def validate(s):
@@ -493,8 +524,7 @@ class Handler(BaseHTTPRequestHandler):
     token_sha = None
     asks = None
     message = None                # {"id": epoch ms, "text", "at": epoch s}; ids survive a restart's reset
-    discord = None
-    page_url = None
+    notifier = Notifier()         # no channels until main() reads the settings: silent
     hub = None
     wol_mac = None
     wol_ip = None
@@ -913,8 +943,9 @@ class Handler(BaseHTTPRequestHandler):
                     ping = self.asks.register(rid, pkg, label, bool(data.get("asked")), time.time())
                     if data.get("asked") and not was:
                         self.activity.add("asked", label=label)
-                if ping and self.discord:
-                    ping_discord(self.discord, label, self.page_url)
+                if ping:
+                    self.notifier.send("ask", "The TV is asking for a parent", f"{label}: allow it or not on the page.",
+                                       priority=4, tags=("tv",))
                 return self.send(200, {"ok": True})
             if path == "/tv/settings":
                 if not self.tv_ok():
@@ -963,9 +994,14 @@ class Handler(BaseHTTPRequestHandler):
                 kind = data.get("kind")
                 if kind not in EVENT_KINDS:
                     raise ValueError(f"kind must be one of {EVENT_KINDS}")
+                minutes = data.get("minutes") if isinstance(data.get("minutes"), int) else None
                 with LOCK:
-                    self.activity.add(kind, label=short(data.get("label"), 80), minutes=data.get("minutes")
-                                      if isinstance(data.get("minutes"), int) else None)
+                    self.activity.add(kind, label=short(data.get("label"), 80), minutes=minutes)
+                if kind == "lockout":
+                    self.notifier.send("lockout", "Wrong PIN too often on the TV",
+                                       f"The PIN pad is locked for {minutes or 'a few'} min"
+                                       + (f" ({short(data.get('label'), 80)})." if data.get("label") else "."),
+                                       priority=4, tags=("lock",))
                 return self.send(200, {"ok": True})
             if path == "/tv/report":
                 if not self.tv_ok():
@@ -1044,11 +1080,14 @@ def main(argv=None):
     Handler.remote_dir = data / "remote"
     if Handler.wol_ip and (Handler.remote_dir / "paired").exists():
         start_remote()
-    hook = os.environ.get("DISCORD_WEBHOOK_FILE")
-    if hook and Path(hook).exists() and Path(hook).read_text().strip():
-        Handler.discord = Path(hook).read_text().strip()
-    Handler.page_url = os.environ.get("PAGE_URL", "the TV page")
-    print("Discord pings " + ("on" if Handler.discord else "off (no webhook)"), file=sys.stderr)
+    def secret(var):
+        f = os.environ.get(var)
+        return Path(f).read_text().strip() or None if f and Path(f).exists() else None
+    events = [e.strip() for e in os.environ.get("NOTIFY_EVENTS", ",".join(Notifier.EVENTS)).split(",") if e.strip()]
+    Handler.notifier = Notifier(secret("DISCORD_WEBHOOK_FILE"), os.environ.get("NTFY_URL") or None,
+                                secret("NTFY_TOKEN_FILE"), os.environ.get("PAGE_URL"), events)
+    ch = Handler.notifier.channels()
+    print("alerts: " + (", ".join(ch) + " for " + ", ".join(events) if ch else "off"), file=sys.stderr)
     Handler.token_sha = hashlib.sha256(token.encode()).hexdigest() if token else None
     if not token:
         print("no TV token: /tv/ refuses every call", file=sys.stderr)

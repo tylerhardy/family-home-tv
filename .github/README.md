@@ -27,7 +27,7 @@
 - **Daily limits** per app: an hour of YouTube a day, say. When the time is used up, the app asks for the PIN.
 - **Input tiles** for a console, a PC or game streaming, each with or without the PIN.
 - **Ask a parent.** A child on the PIN screen can send a request to your phone, and you allow it from there
-  without typing the PIN in front of them.
+  without typing the PIN in front of them. Alerts arrive through [ntfy](https://ntfy.sh) or Discord.
 - **A parent page for your phone** (optional, self-hosted): what is on now, the rules, a week of screen time,
   messages to the screen, a volume limit, a sleep timer and a full remote.
 

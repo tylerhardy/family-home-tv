@@ -33,7 +33,10 @@ address and the token. Open the page, log in, and pair the remote from the Remot
 | `TV_MAC` | Optional: also sends Wake-on-LAN to turn on a TV in deep standby. |
 | `TRUST_PROXY_AUTH=1` | No login of its own; see below. |
 | `COOKIE_SECURE=1` | Marks the session cookie Secure. Set automatically behind a proxy that sends `X-Forwarded-Proto: https`. |
-| `DISCORD_WEBHOOK_FILE`, `PAGE_URL` | Optional: "Ask a parent" also posts to a Discord channel, with a link to the page. |
+| `NTFY_URL`, `NTFY_TOKEN_FILE` | Optional phone alerts through [ntfy](https://ntfy.sh): the topic URL (pick a long random topic on ntfy.sh, or use your own server), and a file holding an access token if the server needs one. |
+| `DISCORD_WEBHOOK_FILE` | Optional: the same alerts to a Discord channel, from a file holding its webhook URL. |
+| `NOTIFY_EVENTS` | Which alerts: `ask` (a child pressed Ask a parent) and `lockout` (too many wrong PINs). Both by default. |
+| `PAGE_URL` | The page's address, so an alert opens it. |
 | `PORT`, `BIND`, `DATA_DIR` | Where it listens and keeps its files. |
 
 ## Security model

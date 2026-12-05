@@ -28,7 +28,8 @@ here is in the **Parent** tile on the TV, behind the PIN, and on the parent page
   run out; after that, the app asks for the PIN until midnight, even an Open app. Typing the PIN lets it run on
   for that visit.
 - **Ask a parent**: on the PIN screen, a child can press it instead of guessing. The request appears on the parent
-  page, and you allow it from your phone.
+  page, and you allow it from your phone. With alerts set up (ntfy or Discord, see `companion/README.md`), your
+  phone buzzes too, and again if someone types the wrong PIN too often.
 
 An app opened with the PIN stays open through a short standby, so a quick press of the power button doesn't lock
 the film. After a longer one it asks again: **Relock after standby** sets how long.
