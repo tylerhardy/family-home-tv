@@ -107,6 +107,16 @@ class Login(Base):
         self.assertIn("Secure", r.getheader("Set-Cookie"))
 
 
+class InputTiles(unittest.TestCase):
+    def test_tiles_are_checked(self):
+        ok = server.validate({"inputs": {"xbox": {"input": "HW15", "pin": True}, "pc": {"input": None}}})
+        self.assertEqual({"xbox": {"input": "HW15", "pin": True}, "pc": {"input": None, "pin": False}}, ok["inputs"])
+        self.assertIsNone(server.validate({})["inputs"])
+        for bad in ({"tv": {"input": "HW1"}}, {"xbox": {"input": "../x y"}}, {"xbox": "HW15"}, ["xbox"]):
+            with self.assertRaises(ValueError):
+                server.validate({"inputs": bad})
+
+
 class TrustProxy(Base):
     trust = True
 

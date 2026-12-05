@@ -22,6 +22,7 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.HashSet;
 import java.util.Iterator;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -37,7 +38,7 @@ import java.util.concurrent.Executors;
 final class FamilyCompanion {
     private static final String TAG = "FamilyCompanion";
     private static final String PREFS = "family", URL_KEY = "companion_url", TOKEN = "companion_token",
-            REV = "companion_rev", DIRTY = "companion_dirty", REPORTED = "companion_reported2",
+            REV = "companion_rev", DIRTY = "companion_dirty", TILES_SENT = "companion_tiles_sent", REPORTED = "companion_reported2",
             MESSAGE = "companion_message";
     private static final long REPORT_MS = 60 * 60_000L;
     private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
@@ -71,6 +72,11 @@ final class FamilyCompanion {
     private FamilyCompanion() {}
 
     /** A setting changed on the TV: push it now. */
+    /** The next sync reports the app and input lists again, rather than waiting for the hour. */
+    static void reportSoon(Context ctx) {
+        prefs(ctx).edit().remove(REPORTED).apply();
+    }
+
     static void localChange(Context ctx) {
         if (applying) return;
         prefs(ctx).edit().putBoolean(DIRTY, true).apply();
@@ -242,6 +248,10 @@ final class FamilyCompanion {
                 p.edit().putLong(REPORTED, now).apply();
             }
         }
+        if (!p.getBoolean(TILES_SENT, false)) {
+            // Once, after the update that made input tiles a setting: the server has never heard them.
+            p.edit().putBoolean(TILES_SENT, true).putBoolean(DIRTY, true).apply();
+        }
         if (p.getBoolean(DIRTY, false)) {
             JSONObject body = new JSONObject().put("settings", local(ctx));
             Reply r = call(base + "/tv/settings", "PUT", token, body);
@@ -361,6 +371,15 @@ final class FamilyCompanion {
         long sleep = store.sleepAt();
         s.put("sleep_at", sleep > System.currentTimeMillis()
                 ? java.time.Instant.ofEpochMilli(sleep).toString() : JSONObject.NULL);
+        JSONObject tiles = new JSONObject();
+        Map<String, String> inputs = store.inputs();
+        Set<String> lockedInputs = store.lockedInputs();
+        for (String[] t : FamilyTileActivity.INPUT_TILES) {
+            String in = inputs.get(t[0]);
+            tiles.put(t[0], new JSONObject().put("input", in == null ? JSONObject.NULL : in)
+                    .put("pin", lockedInputs.contains(t[0])));
+        }
+        s.put("inputs", tiles);
         return s;
     }
 
@@ -402,6 +421,18 @@ final class FamilyCompanion {
                 long at = s.isNull("sleep_at") ? 0 : java.time.Instant.parse(s.getString("sleep_at")).toEpochMilli();
                 if (at != store.sleepAt()) store.setSleepAt(at);
             }
+            JSONObject tiles = s.optJSONObject("inputs");
+            if (tiles != null) {
+                for (String[] t : FamilyTileActivity.INPUT_TILES) {
+                    JSONObject tile = tiles.optJSONObject(t[0]);
+                    if (tile == null) continue;
+                    String in = tile.isNull("input") ? null : tile.optString("input", null);
+                    String now = store.inputs().get(t[0]);
+                    if (in == null ? now != null : !in.equals(now)) store.setInput(t[0], in);
+                    boolean pin = tile.optBoolean("pin", false);
+                    if (pin != store.lockedInputs().contains(t[0])) store.setInputLocked(t[0], pin);
+                }
+            }
             String look = s.isNull("look") ? null : s.optString("look", null);
             if (look != null && !look.equals(FamilyLooks.current(ctx)) && FamilyLooks.names(ctx).contains(look)) {
                 FamilyLooks.apply(ctx, look);
@@ -439,8 +470,22 @@ final class FamilyCompanion {
         JSONArray panels = new JSONArray();
         if (hasService(pm, FamilyGuardService.menuPanel())) panels.put("menu");
         if (hasService(pm, FamilyGuardService.inputPanel())) panels.put("sources");
+        // The TV's own inputs, so the page can point a tile at one.
+        JSONArray tvInputs = new JSONArray();
+        for (String[] in : FamilyTileActivity.tvInputs(ctx)) {
+            tvInputs.put(new JSONObject().put("id", in[0]).put("label", in[1]));
+        }
         return new JSONObject().put("apps", apps).put("looks", new JSONArray(FamilyLooks.names(ctx)))
-                .put("inputs", inputs).put("panels", panels);
+                .put("inputs", inputs).put("panels", panels).put("tv_inputs", tvInputs).put("tiles", tiles(ctx));
+    }
+
+    /** All four input tile slots by name, shown or not. */
+    private static JSONArray tiles(Context ctx) throws Exception {
+        JSONArray out = new JSONArray();
+        for (String[] t : FamilyTileActivity.INPUT_TILES) {
+            out.put(new JSONObject().put("key", t[0]).put("label", FamilyTileActivity.label(ctx, t[0])));
+        }
+        return out;
     }
 
     private static boolean hasService(PackageManager pm, Intent i) {

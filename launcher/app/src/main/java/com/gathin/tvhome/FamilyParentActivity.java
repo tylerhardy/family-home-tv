@@ -139,7 +139,7 @@ public class FamilyParentActivity extends Activity {
         row("Free time: " + windowText(), () -> show(WINDOW));
         row("App locks", () -> showLocks(MAIN));
         row("Relock after standby: " + store.relockMinutes() + " min", this::cycleRelock);
-        row("Input locks", () -> show(INPUTS));
+        row("Input tiles", () -> show(INPUTS));
         row("Change PIN", () -> startActivity(FamilyPinActivity.forSet(this)));
         String look = FamilyLooks.current(this);
         row("Theme: " + (look == null ? "none" : FamilyLooks.label(look)), () -> show(THEMES));
@@ -254,16 +254,29 @@ public class FamilyParentActivity extends Activity {
     }
 
     private void renderInputs() {
-        heading.setText("Input locks");
+        heading.setText("Input tiles");
         Set<String> locked = store.lockedInputs();
-        for (Map.Entry<String, String> in : store.inputs().entrySet()) {
-            String key = in.getKey();
-            boolean on = locked.contains(key);
-            row(FamilyTileActivity.label(this, key) + " (" + in.getValue() + "): " + (on ? "PIN" : "open"), () -> {
-                store.setInputLocked(key, !on);
+        Map<String, String> inputs = store.inputs();
+        List<String[]> tv = FamilyTileActivity.tvInputs(this);
+        for (String[] t : FamilyTileActivity.INPUT_TILES) {
+            String key = t[0], label = FamilyTileActivity.label(this, key), suffix = inputs.get(key);
+            // OK steps through: none, then each of the TV's inputs.
+            row(label + ": " + (suffix == null ? "not shown" : FamilyTileActivity.inputName(this, suffix)), () -> {
+                int at = -1;
+                for (int i = 0; i < tv.size(); i++) if (tv.get(i)[0].equals(suffix)) at = i;
+                store.setInput(key, at + 1 < tv.size() ? tv.get(at + 1)[0] : null);
                 render();
             });
+            if (suffix != null) {
+                boolean on = locked.contains(key);
+                row("    " + label + " needs the PIN: " + (on ? "yes" : "no"), () -> {
+                    store.setInputLocked(key, !on);
+                    render();
+                });
+            }
         }
+        note("Each tile on Home opens one of the TV's inputs. OK on a tile's line moves it to the next input, then to"
+                + " not shown. A tile that isn't shown is hidden from Home.");
     }
 
     // Actions -------------------------------------------------------------------------------------------------

@@ -226,6 +226,12 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
     <div id="apps"></div>
   </section>
 
+  <section data-tab="rules" aria-labelledby="h-tiles">
+    <h2 id="h-tiles">Input tiles</h2>
+    <div id="tiles"></div>
+    <div class="sub">Each tile on Home opens one of the TV's inputs, such as a console's HDMI port. A tile set to Not shown is hidden from Home.</div>
+  </section>
+
   <section data-tab="rules" aria-labelledby="h-volmax">
     <h2 id="h-volmax">Volume limit</h2>
     <div class="row"><label for="volume_max">Highest volume, from the remote too</label>
@@ -349,6 +355,30 @@ function renderSnap() {
     + (sn.protected ? " · Black: this app protects its video from screenshots (Netflix, Disney+, live TV and HDMI do)" : "");
 }
 
+function renderTiles(s, tv) {
+  const box = $("tiles"); box.replaceChildren();
+  if (!s.inputs || !tv.tiles) { box.innerHTML = '<div class="sub">The tiles appear once the TV has connected.</div>'; return; }
+  const sources = tv.tv_inputs || [];
+  for (const t of tv.tiles) {
+    const cur = s.inputs[t.key] || { input: null, pin: false };
+    const row = document.createElement("div"); row.className = "row";
+    const name = document.createElement("label"); name.textContent = t.label; name.htmlFor = "tile-" + t.key; row.append(name);
+    const sel = document.createElement("select"); sel.id = "tile-" + t.key;
+    sel.append(new Option("Not shown", ""));
+    for (const i of sources) sel.append(new Option(i.label, i.id));
+    if (cur.input && !sources.some(i => i.id === cur.input)) sel.append(new Option(cur.input, cur.input));
+    sel.value = cur.input || "";
+    sel.onchange = () => change(x => { x.inputs[t.key] = { input: sel.value || null, pin: cur.pin }; },
+      t.label + ": " + (sel.value ? sel.selectedOptions[0].text : "not shown"));
+    const pin = document.createElement("button"); pin.className = "switch"; pin.setAttribute("role", "switch");
+    pin.setAttribute("aria-checked", !!cur.pin); pin.setAttribute("aria-label", t.label + " needs the PIN"); pin.hidden = !cur.input;
+    pin.onclick = () => change(x => { x.inputs[t.key] = { input: cur.input, pin: !cur.pin }; }, t.label + (cur.pin ? ": open" : ": needs the PIN"));
+    const right = document.createElement("div"); right.className = "chips"; right.style.flex = "0 0 auto"; right.style.alignItems = "center";
+    const pinText = document.createElement("span"); pinText.className = "sub"; pinText.textContent = "PIN"; pinText.hidden = !cur.input;
+    right.append(sel, pinText, pin); row.append(right); box.append(row);
+  }
+}
+
 function render() {
   const s = doc.settings, tv = doc.tv;
   renderStatus(); renderSnap(); renderRemote();
@@ -373,6 +403,7 @@ function render() {
     }
     row.append(seg); apps.append(row);
   }
+  renderTiles(s, tv);
   $("locked").setAttribute("aria-checked", !!s.locked);
   $("lock-sub").className = s.locked ? "locked" : "sub";
   $("lock-sub").textContent = s.locked ? "Locked: everything asks for the PIN" : "Everything asks for the PIN, always-open apps too";

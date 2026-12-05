@@ -43,7 +43,8 @@
     <!-- An app unlocked with the PIN stays unlocked through a standby shorter than this. -->
     <integer name="family_relock_standby_minutes">30</integer>
 
-    <!-- Input tiles: tile key = the end of the TV's input id (the companion page and `tools/tv.py 'dumpsys tv_input'`
+    <!-- Input tiles (a starting value: the Parent area and the page choose them at run time): tile key = the end of
+         the TV's input id (the companion page and `tools/tv.py 'dumpsys tv_input'`
          list them, e.g. HW15). Four tile slots exist: xbox, switch, steamlink and pc; a slot with no line here is
          hidden from Home. -->
     <string-array name="family_inputs" translatable="false" />

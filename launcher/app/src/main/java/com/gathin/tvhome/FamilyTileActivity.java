@@ -115,6 +115,28 @@ public class FamilyTileActivity extends Activity {
         }
     }
 
+    /** The TV's own inputs a tile can open (HDMI and the other passthrough inputs), as {id suffix, name}. */
+    static java.util.List<String[]> tvInputs(Context ctx) {
+        java.util.List<String[]> out = new java.util.ArrayList<>();
+        TvInputManager tim = (TvInputManager) ctx.getSystemService(Context.TV_INPUT_SERVICE);
+        if (tim == null) return out;
+        for (TvInputInfo info : tim.getTvInputList()) {
+            if (!info.isPassthroughInput() || info.isHidden(ctx)) continue;
+            String id = info.getId();
+            String name = String.valueOf(info.loadLabel(ctx));
+            CharSequence custom = info.loadCustomLabel(ctx);
+            if (custom != null && custom.length() > 0 && !custom.toString().equals(name)) name = custom + " (" + name + ")";
+            out.add(new String[] {id.substring(id.lastIndexOf('/') + 1), name});
+        }
+        return out;
+    }
+
+    /** The TV's name for an input suffix, or the suffix itself. */
+    static String inputName(Context ctx, String suffix) {
+        for (String[] in : tvInputs(ctx)) if (in[0].equals(suffix)) return in[1];
+        return suffix;
+    }
+
     static String label(Context ctx, String key) {
         int id = ctx.getResources().getIdentifier("family_tile_" + key, "string", ctx.getPackageName());
         return id == 0 ? key : ctx.getString(id);

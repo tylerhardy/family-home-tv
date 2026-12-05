@@ -1,0 +1,32 @@
+# The parent page, for a household: docker compose up -d, from this folder. companion/README.md has the rest.
+#
+# Before the first start:
+#   openssl rand -hex 32 > tv_token                     # the secret the TV sends; pair the TV with it
+#   docker compose run --rm companion python3 /app/server.py --data /data --set-password
+# Then open http://<this computer>:8765 and log in. Put HTTPS in front before using it away from home.
+services:
+  companion:
+    image: python:3.13-slim
+    container_name: family-home-tv
+    restart: unless-stopped
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    user: "1000:1000"                 # owner of ./data and tv_token; change to yours (id -u, id -g)
+    command: ["python3", "-u", "/app/server.py", "--port", "8765", "--data", "/data"]
+    ports:
+      - "8765:8765"
+    volumes:
+      - .:/app:ro
+      - ./data:/data
+    environment:
+      TV_TOKEN_FILE: /app/tv_token
+      TV_IP: "192.168.1.50"           # your TV's address, for the remote and turning it on
+      # TV_MAC: "aa:bb:cc:dd:ee:ff"   # optional: Wake-on-LAN for a TV in deep standby
+      # TRUST_PROXY_AUTH: "1"         # only behind forward auth (Authelia and the like); see the README
+      PYTHONDONTWRITEBYTECODE: "1"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=3)"]
+      interval: 60s
+      timeout: 5s
+      retries: 3

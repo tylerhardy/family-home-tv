@@ -10,7 +10,8 @@ parents decide what opens when:
 - **Free time:** chosen apps open without the PIN during set hours, with on-screen warnings before the time ends.
   "Free time now" grants it on the spot; one day's free time can be skipped.
 - **Always-open apps**, which never need the PIN, and **Lock the TV now**, which puts everything behind it.
-- **Input tiles** for consoles, a PC or game streaming, each opening its HDMI input, with or without the PIN.
+- **Input tiles** for consoles, a PC or game streaming, each opening one of the TV's inputs, with or without the
+  PIN. Pick the input for each tile in the Parent area or on the page; a tile with none is hidden.
 - **Ask a parent:** the PIN screen sends the request to the parent page, so a parent can allow it from a phone
   without typing the PIN in front of the children.
 - **A parent area** on the TV (the Parent tile, behind the PIN) and an optional **parent page** for a phone, with
@@ -44,7 +45,8 @@ family/tools/build.sh        # Docker build with upstream's tests and lint; the 
 ```
 
 Without a household folder the build uses neutral defaults: no free-time hours, no preset apps, the TV's own time
-zone, and only the Parent tile. Set your own before building:
+zone, and only the Parent tile. All of these, and the input tiles, are set afterwards in the Parent area or on the
+page, so the neutral build is enough. To bake your own defaults in instead:
 
 1. Copy `launcher/app/src/familyDefaults/res/values/family.xml` to `family/household/res/values/family.xml` and
    fill it in: free and always-open apps, hours and zone, and which input each tile opens.

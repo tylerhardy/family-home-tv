@@ -8,6 +8,16 @@ Python standard library only, plus the `openssl` command. `python:3-slim` runs i
 
 ## Run it
 
+With Docker, from this folder (the comments in `docker-compose.yml` have the two first-run steps):
+
+```sh
+openssl rand -hex 32 > tv_token
+mkdir -p data && docker compose run --rm companion python3 /app/server.py --data /data --set-password
+docker compose up -d
+```
+
+Or with Python 3.10 or later directly:
+
 ```sh
 python3 server.py --data ./data --set-password     # the parent password, 8 characters or more
 TV_TOKEN_FILE=./tv_token TV_IP=192.168.1.50 python3 server.py --data ./data --port 8765

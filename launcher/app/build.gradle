@@ -15,6 +15,25 @@ android {
         targetSdk 34
         versionCode 15
         versionName '3.6'
+        // family: a release build names its own version (.github/workflows/release.yml); otherwise upstream's.
+        def famName = providers.gradleProperty('familyVersionName').getOrNull()
+        def famCode = providers.gradleProperty('familyVersionCode').getOrNull()
+        if (famName) versionName famName
+        if (famCode) versionCode famCode.toInteger()
+    }
+
+    // family: the public release key, when the release workflow provides it (FHT_KEYSTORE and FHT_KEYSTORE_PASSWORD).
+    // Without it every build signs with the debug key, as upstream's do.
+    def fhtKeystore = System.getenv('FHT_KEYSTORE')
+    if (fhtKeystore) {
+        signingConfigs {
+            familyRelease {
+                storeFile file(fhtKeystore)
+                storePassword System.getenv('FHT_KEYSTORE_PASSWORD')
+                keyAlias 'family-home-tv'
+                keyPassword System.getenv('FHT_KEYSTORE_PASSWORD')
+            }
+        }
     }
 
     buildTypes {
@@ -24,7 +43,7 @@ android {
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             // Sideloaded over ADB, never published: sign with the debug key so it installs over a debug build.
-            signingConfig signingConfigs.debug
+            signingConfig fhtKeystore ? signingConfigs.familyRelease : signingConfigs.debug
         }
     }
 

@@ -74,6 +74,8 @@ ICONS = {"/tv/icons/icon.svg": "image/svg+xml", "/tv/icons/icon-192.png": "image
 LOCK = threading.Lock()
 ASK_STALE, PING_GAP = 20, 60
 ASK_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+INPUT_TILES = ("xbox", "switch", "steamlink", "pc")   # the launcher's four input tile slots
+INPUT_ID = re.compile(r"^[A-Za-z0-9_.-]{1,60}$")      # the last part of a TV input id, such as HW15
 
 DEFAULTS = {
     "window_on": True,
@@ -87,6 +89,8 @@ DEFAULTS = {
     "locked": False,              # Lock now: everything asks for the PIN
     "volume_max": None,           # 1..100: the TV pulls the volume back to this; null for no limit
     "sleep_at": None,             # sleep timer: an ISO instant the TV turns itself off at, or null
+    "inputs": None,               # input tiles: {tile: {"input": the TV's input id suffix or null, "pin": bool}};
+                                  # null until the TV sends them
 }
 COMMANDS = ("home", "off", "on", "volume", "mute", "unmute", "input", "menu", "sources")
 # Remote keys the TV's remote service drops (its key map lacks them) or never sends: the launcher opens their
@@ -411,6 +415,20 @@ def validate(s):
             raise ValueError("sleep_at is at most 24 hours away")
         sleep = end.astimezone(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
     out["sleep_at"] = sleep
+    tiles = s.get("inputs")
+    if tiles is not None:
+        if not isinstance(tiles, dict) or set(tiles) - set(INPUT_TILES):
+            raise ValueError("inputs names the tiles " + ", ".join(INPUT_TILES))
+        clean = {}
+        for key, t in tiles.items():
+            if not isinstance(t, dict):
+                raise ValueError(f"inputs.{key} must be an object")
+            src = t.get("input")
+            if src is not None and (not isinstance(src, str) or not INPUT_ID.match(src)):
+                raise ValueError(f"inputs.{key}.input must be an input id or null")
+            clean[key] = {"input": src, "pin": bool(t.get("pin", False))}
+        tiles = clean
+    out["inputs"] = tiles
     return out
 
 
@@ -930,6 +948,13 @@ class Handler(BaseHTTPRequestHandler):
                     tv["inputs"] = [{"key": str(i.get("key"))[:40], "label": str(i.get("label", i.get("key")))[:60]}
                                     for i in data.get("inputs", []) if isinstance(i, dict)
                                     and re.match(r"^[a-z0-9_]{1,40}$", str(i.get("key", "")))][:20]
+                    if isinstance(data.get("tiles"), list):      # the four input tile slots and their names
+                        tv["tiles"] = [{"key": t["key"], "label": short(t.get("label") or t["key"], 60)}
+                                       for t in data["tiles"] if isinstance(t, dict) and t.get("key") in INPUT_TILES]
+                    if isinstance(data.get("tv_inputs"), list):  # the TV's own inputs, for pointing a tile at one
+                        tv["tv_inputs"] = [{"id": i["id"], "label": short(i.get("label") or i["id"], 60)}
+                                           for i in data["tv_inputs"] if isinstance(i, dict)
+                                           and INPUT_ID.match(str(i.get("id", "")))][:30]
                     if isinstance(data.get("panels"), list):     # the TV's own panels the launcher can open
                         tv["panels"] = [p for p in data["panels"] if p in VIA_LAUNCHER.values()]
                     tv["seen"] = now()

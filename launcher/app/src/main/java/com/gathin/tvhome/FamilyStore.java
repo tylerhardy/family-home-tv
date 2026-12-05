@@ -26,7 +26,7 @@ final class FamilyStore {
     static final String BONUS_UNTIL = "bonus_until", LOCKED_NOW = "locked_now";
     static final String FREE_APPS = "free_apps", OPEN_APPS = "open_apps", WINDOW_START = "window_start", WINDOW_END = "window_end",
             WINDOW_DAYS = "window_days", WINDOW_ON = "window_on", WINDOW_SKIP = "window_skip", WARNINGS = "window_warnings", RELOCK = "relock_standby_minutes",
-            LOCKED_INPUTS = "locked_inputs";
+            LOCKED_INPUTS = "locked_inputs", INPUTS = "inputs";
 
     private final Context ctx;
     private final SharedPreferences prefs;
@@ -234,14 +234,40 @@ final class FamilyStore {
 
     // Inputs --------------------------------------------------------------------------------------------------
 
-    /** Tile key ("xbox") to TV input id suffix ("HW15"), in tile order. */
+    /**
+     * Tile key ("xbox") to TV input id suffix ("HW15"), in tile order: what the parent chose in the Parent area or
+     * on the page, else family_inputs. A tile with no input is left out (and hidden from Home).
+     */
     Map<String, String> inputs() {
         Map<String, String> out = new LinkedHashMap<>();
-        for (String line : ctx.getResources().getStringArray(R.array.family_inputs)) {
-            int eq = line.indexOf('=');
-            if (eq > 0) out.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim());
+        String saved = prefs.getString(INPUTS, null);
+        if (saved != null) {
+            for (String line : saved.split(",")) put(out, line);
+            return out;
         }
+        for (String line : ctx.getResources().getStringArray(R.array.family_inputs)) put(out, line);
         return out;
+    }
+
+    private static void put(Map<String, String> out, String line) {
+        int eq = line.indexOf('=');
+        if (eq > 0 && eq < line.length() - 1) out.put(line.substring(0, eq).trim(), line.substring(eq + 1).trim());
+    }
+
+    /** Points a tile at an input (its id suffix), or at none with null. Keeps the tile order of FamilyTileActivity. */
+    void setInput(String key, String suffix) {
+        Map<String, String> now = inputs();
+        StringBuilder sb = new StringBuilder();
+        for (String[] t : FamilyTileActivity.INPUT_TILES) {
+            String v = t[0].equals(key) ? suffix : now.get(t[0]);
+            if (v == null || v.isEmpty()) continue;
+            if (sb.length() > 0) sb.append(',');
+            sb.append(t[0]).append('=').append(v);
+        }
+        prefs.edit().putString(INPUTS, sb.toString()).apply();
+        FamilyTileActivity.syncInputTiles(ctx);
+        FamilyCompanion.reportSoon(ctx);
+        FamilyCompanion.localChange(ctx);
     }
 
     Set<String> lockedInputs() {
@@ -253,6 +279,7 @@ final class FamilyStore {
         Set<String> s = new HashSet<>(lockedInputs());
         if (locked) s.add(key); else s.remove(key);
         prefs.edit().putStringSet(LOCKED_INPUTS, s).apply();
+        FamilyCompanion.localChange(ctx);
     }
 
     // ---------------------------------------------------------------------------------------------------------
