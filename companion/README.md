@@ -35,7 +35,8 @@ address and the token. Open the page, log in, and pair the remote from the Remot
 | `COOKIE_SECURE=1` | Marks the session cookie Secure. Set automatically behind a proxy that sends `X-Forwarded-Proto: https`. |
 | `NTFY_URL`, `NTFY_TOKEN_FILE` | Optional phone alerts through [ntfy](https://ntfy.sh): the topic URL (pick a long random topic on ntfy.sh, or use your own server), and a file holding an access token if the server needs one. |
 | `DISCORD_WEBHOOK_FILE` | Optional: the same alerts to a Discord channel, from a file holding its webhook URL. |
-| `NOTIFY_EVENTS` | Which alerts: `ask` (a child pressed Ask a parent) and `lockout` (too many wrong PINs). Both by default. |
+| `NOTIFY_EVENTS` | Which alerts: `ask` (a child pressed Ask a parent), `lockout` (too many wrong PINs) and `weekly` (the summary below). All three by default. |
+| `WEEKLY_SUMMARY` | When the weekly summary goes out, in the server's time zone (`TZ`): `sun 19:00` by default, or `off`. Screen time for the last seven days, the top apps, the busiest day and how often a child asked. `python3 server.py --data <dir> --summary` prints it. |
 | `PAGE_URL` | The page's address, so an alert opens it. |
 | `PORT`, `BIND`, `DATA_DIR` | Where it listens and keeps its files. |
 

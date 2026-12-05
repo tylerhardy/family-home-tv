@@ -1,5 +1,6 @@
 """The parent login and the TV token, against a real server on a free port: python3 -m unittest test_server"""
 import http.client
+import datetime as dt
 import json
 import time
 import http.server
@@ -224,6 +225,44 @@ class Alerts(unittest.TestCase):
         time.sleep(0.3)
         self.assertEqual(self.got, [])
         self.assertEqual(server.Notifier().channels(), [])
+
+
+class Weekly(unittest.TestCase):
+    def ts(self, d, h, m=0):
+        return dt.datetime(2026, 12, d, h, m).timestamp()
+
+    def test_screen_time_splits_at_midnight_and_skips_the_idle_clock(self):
+        ev = [{"t": self.ts(4, 23), "k": "app", "label": "Netflix"},
+              {"t": self.ts(5, 0, 30), "k": "app", "label": "Clock (idle)"},
+              {"t": self.ts(5, 1), "k": "off"}]
+        days = server.screen_minutes(ev, self.ts(5, 12))
+        self.assertAlmostEqual(days[dt.date(2026, 12, 4)]["Netflix"], 60)
+        self.assertAlmostEqual(days[dt.date(2026, 12, 5)]["Netflix"], 30)
+        title, text = server.weekly_summary(ev, self.ts(5, 19))
+        self.assertIn("Screen time: 1 h 30 min", text)
+        self.assertIn("Most: Netflix 1 h 30 min.", text)
+        self.assertIn("Busiest day: Friday, 1 h 00 min.", text)
+        self.assertIn("Asked a parent 0 times.", text)
+        self.assertEqual(title, "TV this week (Nov 29 to Dec 5)")
+
+    def test_last_app_runs_until_the_tv_went_quiet(self):
+        ev = [{"t": self.ts(5, 10), "k": "app", "label": "Disney+"}, {"t": self.ts(5, 10, 5), "k": "asked"},
+              {"t": self.ts(5, 10, 6), "k": "lockout"}]
+        _, text = server.weekly_summary(ev, self.ts(5, 19), last_seen=self.ts(5, 10, 45))
+        self.assertIn("Disney+ 45 min", text)
+        self.assertIn("Asked a parent 1 time; wrong-PIN lockouts: 1.", text)
+
+    def test_schedule(self):
+        when = server.parse_when("Sunday 19:00")
+        self.assertEqual(when, (6, 19, 0))
+        self.assertIsNone(server.parse_when("off"))
+        with self.assertRaises(ValueError):
+            server.parse_when("someday 7pm")
+        sun = dt.datetime(2026, 12, 6, 19, 0)
+        self.assertTrue(server.summary_due(when, sun, None))
+        self.assertFalse(server.summary_due(when, sun, "2026-12-06"))             # sent already
+        self.assertFalse(server.summary_due(when, sun.replace(hour=18), None))    # too early
+        self.assertFalse(server.summary_due(when, dt.datetime(2026, 12, 7, 19), None))   # Monday
 
 
 class TrustProxy(Base):

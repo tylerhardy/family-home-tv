@@ -245,6 +245,93 @@ class Activity:
         os.replace(tmp, self.path)
 
 
+# Screen time and the weekly summary ------------------------------------------------------------------------------
+IDLE = {"Clock (idle)"}                                  # not screen time; the page leaves it out too
+OWN_SCREENS = {"Home", "PIN screen", "Parent area"}      # screen time, but not an app to list
+WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def screen_minutes(events, now_s, last_seen=None):
+    """{local date: {label: minutes}}, the page's rule: each app runs from its "app" line to the next "app" or "off",
+    the last one until the TV's last report (or now); a stretch over midnight is split between the two days."""
+    segs, cur = [], None
+    for e in events:
+        if e.get("k") not in ("app", "off"):
+            continue
+        if cur:
+            segs.append((cur[0], cur[1], e["t"]))
+            cur = None
+        if e["k"] == "app":
+            cur = (e.get("label") or e.get("pkg") or "Something", e["t"])
+    if cur:
+        segs.append((cur[0], cur[1], last_seen or now_s))
+    days = {}
+    for label, a, end in segs:
+        while a < end:
+            d = dt.datetime.fromtimestamp(a).date()
+            midnight = dt.datetime.combine(d + dt.timedelta(days=1), dt.time()).timestamp()
+            b = min(end, midnight)
+            day = days.setdefault(d, {})
+            day[label] = day.get(label, 0) + (b - a) / 60
+            a = b
+    return days
+
+
+def hm(m):
+    m = round(m)
+    return f"{m} min" if m < 60 else f"{m // 60} h {m % 60:02d} min"
+
+
+def weekly_summary(events, now_s, last_seen=None):
+    """(title, text) for the seven days up to now."""
+    today = dt.datetime.fromtimestamp(now_s).date()
+    week = [today - dt.timedelta(days=i) for i in range(6, -1, -1)]
+    days = screen_minutes(events, now_s, last_seen)
+    per_day, apps = {}, {}
+    for d in week:
+        for label, m in days.get(d, {}).items():
+            if label in IDLE:
+                continue
+            per_day[d] = per_day.get(d, 0) + m
+            if label not in OWN_SCREENS:
+                apps[label] = apps.get(label, 0) + m
+    total = sum(per_day.values())
+    cut = dt.datetime.combine(week[0], dt.time()).timestamp()
+    recent = [e for e in events if e["t"] >= cut]
+    asked = sum(1 for e in recent if e.get("k") == "asked")
+    lockouts = sum(1 for e in recent if e.get("k") == "lockout")
+    lines = [f"Screen time: {hm(total)}, {hm(total / 7)} a day on average."]
+    top = sorted(((m, l) for l, m in apps.items() if m >= 1), reverse=True)[:5]
+    if top:
+        lines.append("Most: " + ", ".join(f"{l} {hm(m)}" for m, l in top) + ".")
+    if per_day:
+        d, m = max(per_day.items(), key=lambda x: x[1])
+        lines.append(f"Busiest day: {d.strftime('%A')}, {hm(m)}.")
+    lines.append(f"Asked a parent {asked} time{'s' if asked != 1 else ''}"
+                 + (f"; wrong-PIN lockouts: {lockouts}." if lockouts else "."))
+    title = f"TV this week ({week[0].strftime('%b %-d')} to {today.strftime('%b %-d')})"
+    return title, " ".join(lines)
+
+
+def parse_when(spec):
+    """'sun 19:00' -> (6, 19, 0); None for 'off' or an empty value."""
+    if not spec or spec.strip().lower() == "off":
+        return None
+    m = re.match(r"^\s*([a-z]{3})[a-z]*\s+(\d{1,2}):(\d{2})\s*$", spec.lower())
+    if not m or m.group(1) not in WEEKDAYS or int(m.group(2)) > 23 or int(m.group(3)) > 59:
+        raise ValueError("WEEKLY_SUMMARY must look like 'sun 19:00', or 'off'")
+    return WEEKDAYS.index(m.group(1)), int(m.group(2)), int(m.group(3))
+
+
+def summary_due(when, now_local, last_sent):
+    """True from the set time on its weekday until the end of that day, once per date."""
+    if when is None:
+        return False
+    wd, h, mi = when
+    return (now_local.weekday() == wd and (now_local.hour, now_local.minute) >= (h, mi)
+            and last_sent != now_local.date().isoformat())
+
+
 def short(v, n):
     return None if v is None else " ".join(str(v).split())[:n] or None
 
@@ -349,10 +436,10 @@ class Notifier:
 
     Discord: DISCORD_WEBHOOK_FILE names a file holding a channel webhook URL. ntfy (ntfy.sh or your own server):
     NTFY_URL is the topic URL, such as https://ntfy.sh/a-long-random-topic, and NTFY_TOKEN_FILE optionally names a
-    file holding an access token. NOTIFY_EVENTS picks what is sent: ask (a child pressed Ask a parent) and lockout
-    (too many wrong PINs); both by default.
+    file holding an access token. NOTIFY_EVENTS picks what is sent: ask (a child pressed Ask a parent), lockout
+    (too many wrong PINs) and weekly (the summary WEEKLY_SUMMARY schedules); all three by default.
     """
-    EVENTS = ("ask", "lockout")
+    EVENTS = ("ask", "lockout", "weekly")
 
     def __init__(self, discord=None, ntfy=None, ntfy_token=None, page=None, events=EVENTS):
         self.discord, self.ntfy, self.ntfy_token, self.page = discord, ntfy, ntfy_token, page
@@ -1039,12 +1126,33 @@ def start_remote():
     Handler.remote.start()
 
 
+def weekly_loop(when, sent_file):
+    """Checks once a minute; the date it last sent is kept on disk, so a restart doesn't send twice."""
+    while True:
+        try:
+            last = sent_file.read_text().strip() if sent_file.exists() else None
+            now_local = dt.datetime.now()
+            if summary_due(when, now_local, last):
+                with LOCK:
+                    events = list(Handler.activity.events)
+                    st = Handler.status
+                # A TV that went quiet without an "off" line stopped counting when it last reported.
+                seen = st["seen"] if st and time.time() - st["seen"] > STALE_S else None
+                title, text = weekly_summary(events, time.time(), seen)
+                Handler.notifier.send("weekly", title, text, priority=2, tags=("bar_chart",))
+                sent_file.write_text(now_local.date().isoformat() + "\n")
+        except Exception as e:  # noqa: BLE001 - the loop must survive anything
+            sys.stderr.write("weekly summary: %s\n" % e)
+        time.sleep(60)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8765)))
     ap.add_argument("--bind", default=os.environ.get("BIND", "0.0.0.0"))
     ap.add_argument("--data", default=os.environ.get("DATA_DIR", str(HERE / "data")))
     ap.add_argument("--set-password", action="store_true", help="set the parent password and exit")
+    ap.add_argument("--summary", action="store_true", help="print the weekly summary from the data folder and exit")
     a = ap.parse_args(argv)
     data = Path(a.data)
     data.mkdir(parents=True, exist_ok=True)
@@ -1058,6 +1166,11 @@ def main(argv=None):
         except ValueError as e:
             sys.exit(f"Not set: {e}")
         print("Parent password set; every session was logged out.")
+        return
+    if a.summary:
+        events = Activity(data / "activity.json").events
+        title, text = weekly_summary(events, time.time())
+        print(title + "\n" + text)
         return
     Handler.auth = Auth(data, trust)
     if trust:
@@ -1088,6 +1201,10 @@ def main(argv=None):
                                 secret("NTFY_TOKEN_FILE"), os.environ.get("PAGE_URL"), events)
     ch = Handler.notifier.channels()
     print("alerts: " + (", ".join(ch) + " for " + ", ".join(events) if ch else "off"), file=sys.stderr)
+    when = parse_when(os.environ.get("WEEKLY_SUMMARY", "sun 19:00"))
+    if when and ch and "weekly" in events:
+        threading.Thread(target=weekly_loop, args=(when, data / "weekly_sent"), daemon=True).start()
+        print("weekly summary: " + os.environ.get("WEEKLY_SUMMARY", "sun 19:00"), file=sys.stderr)
     Handler.token_sha = hashlib.sha256(token.encode()).hexdigest() if token else None
     if not token:
         print("no TV token: /tv/ refuses every call", file=sys.stderr)
