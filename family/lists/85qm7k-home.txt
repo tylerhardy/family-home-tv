@@ -1,0 +1,5 @@
+# TCL 85QM7K (G08_4K_US, Android 12): Phase 6, the family launcher becomes Home.
+# Re-join Wi-Fi in Settings first, so setupwraith owns no network (family/README.md).
+# Undo: TV_HOST=<tv ip> tools/restore.sh family/lists/85qm7k-home.txt com.google.android.apps.tv.launcherx
+com.google.android.apps.tv.launcherx      # Google TV's launcher (Home, recommendations, profiles)
+com.google.android.tungsten.setupwraith   # setup wizard; claims Home once launcherx is off

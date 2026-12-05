@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- family: neutral defaults, used when the build names no household (family/tools/build.sh, -PfamilyHousehold).
+     A household copies this file to its own folder and fills it in. The Parent area on the TV and the companion page
+     override each value; a value changed there is kept in the app's own preferences and survives updates. -->
+<resources>
+    <!-- Packages that never need the PIN: system overlays, voice, the keyboard, casting receivers, this launcher.
+         Packages a TV doesn't have are ignored, so one list serves every brand. -->
+    <string-array name="family_always_open" translatable="false">
+        <item>com.gathin.tvhome</item>
+        <item>android</item>
+        <item>com.android.systemui</item>
+        <item>com.google.android.katniss</item>
+        <item>com.google.android.inputmethod.latin</item>
+        <item>com.google.android.permissioncontroller</item>
+        <item>com.google.android.gms</item>
+        <item>com.google.android.apps.mediashell</item>
+        <item>com.google.android.tv.remote.service</item>
+        <!-- TCL: AirPlay, voice, the key overlay, the game bar and the Input panel -->
+        <item>com.tcl.airplay2</item>
+        <item>com.mediatek.AirplayAPK</item>
+        <item>com.mediatek.airplaydaemon</item>
+        <item>com.tcl.smartalexa</item>
+        <item>com.tcl.globalkeyoverlay</item>
+        <item>com.tcl.gamebar</item>
+        <item>com.tcl.suspension</item>
+    </string-array>
+
+    <!-- Apps that open without the PIN inside the free-time hours. Empty: the parent picks them. -->
+    <string-array name="family_free_apps" translatable="false" />
+
+    <!-- Apps that open at all times without the PIN. Empty: the parent picks them. -->
+    <string-array name="family_open_apps" translatable="false" />
+
+    <!-- Free-time hours. Start equal to end means none are set yet. -->
+    <string name="family_window_start" translatable="false">00:00</string>
+    <string name="family_window_end" translatable="false">00:00</string>
+    <!-- An IANA zone such as Europe/London; empty uses the TV's own. -->
+    <string name="family_window_zone" translatable="false"></string>
+    <!-- ISO days, 1 = Monday ... 7 = Sunday. -->
+    <string name="family_window_days" translatable="false">1,2,3,4,5,6,7</string>
+    <string name="family_window_warnings" translatable="false">15,10,5</string>
+
+    <!-- An app unlocked with the PIN stays unlocked through a standby shorter than this. -->
+    <integer name="family_relock_standby_minutes">30</integer>
+
+    <!-- Input tiles: tile key = the end of the TV's input id (the companion page and `tools/tv.py 'dumpsys tv_input'`
+         list them, e.g. HW15). Four tile slots exist: xbox, switch, steamlink and pc; a slot with no line here is
+         hidden from Home. -->
+    <string-array name="family_inputs" translatable="false" />
+    <!-- Input tiles that need the PIN. -->
+    <string-array name="family_locked_inputs" translatable="false" />
+
+    <!-- The tile names. The slot keys are historical; rename the tiles here. -->
+    <string name="family_tile_xbox" translatable="false">Console</string>
+    <string name="family_tile_switch" translatable="false">Handheld</string>
+    <string name="family_tile_steamlink" translatable="false">Game stream</string>
+    <string name="family_tile_pc" translatable="false">PC</string>
+    <string name="family_tile_parent" translatable="false">Parent</string>
+    <string name="family_guard_name" translatable="false">Family gatekeeper</string>
+    <string name="family_guard_description" translatable="false">Asks for the parent PIN when a locked app opens, from Home, a remote button, voice or Recents. Reads which app is in front, never what is on screen.</string>
+    <item type="id" name="family_badge" />
+</resources>

@@ -1,0 +1,15 @@
+{
+  "columns": 5,
+  "always_show_names": true,
+  "dock_apps": [
+    "com.gathin.tvhome/.FamilyTileParent"
+  ],
+  "hidden_apps": [],
+  "app_labels": [],
+  "tile_menu": true,
+  "app_library": true,
+  "module_cards": false,
+  "show_network_pill": true,
+  "restore_key_services": true,
+  "volume_pauses_filter": true
+}

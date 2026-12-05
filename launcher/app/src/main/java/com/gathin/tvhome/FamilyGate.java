@@ -1,0 +1,98 @@
+package com.gathin.tvhome;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+
+import java.time.ZonedDateTime;
+import java.util.HashMap;
+import java.util.Map;
+
+/**
+ * family: the one place that answers "does this need the PIN right now?" and remembers PIN unlocks.
+ *
+ * An unlock is for one package and one visit: it is granted when the PIN is entered and taken away when that
+ * package leaves the foreground for Home or another app (the gatekeeper and Home's onResume end it). A standby
+ * keeps it for up to the relock time. Unlocks live in memory only, so a reboot or a crash of this process locks
+ * everything again, which is the safe direction.
+ */
+final class FamilyGate {
+    private static final Map<String, Long> unlocked = new HashMap<>();
+    /** When the screen last went off while something was unlocked; 0 while it is on. */
+    private static long screenOffAt;
+
+    private FamilyGate() { }
+
+    static boolean needsPin(Context ctx, String pkg) {
+        if (pkg == null) return false;
+        if (isUnlocked(ctx, pkg)) return false;
+        return new FamilyStore(ctx).policy().needsPin(pkg, ZonedDateTime.now());
+    }
+
+    /** For a tile's lock badge: locked unless always open or inside the free window. Unlocks don't count. */
+    static boolean showsLock(Context ctx, String pkg) {
+        return new FamilyStore(ctx).policy().needsPin(pkg, ZonedDateTime.now());
+    }
+
+    static synchronized void grant(String pkg) {
+        unlocked.put(pkg, System.currentTimeMillis());
+    }
+
+    /** An unlock granted by the PIN (or a handoff) less than ms ago. */
+    static synchronized boolean grantedWithin(String pkg, long ms) {
+        Long at = unlocked.get(pkg);
+        return at != null && System.currentTimeMillis() - at < ms;
+    }
+
+    static synchronized void revoke(String pkg) {
+        unlocked.remove(pkg);
+    }
+
+    static synchronized void revokeAll() {
+        unlocked.clear();
+    }
+
+    /** Home is in front: every unlock ends, and so does the parent session. */
+    static void backHome() {
+        revokeAll();
+        FamilyParentActivity.closeSession();
+    }
+
+    static synchronized boolean isUnlocked(Context ctx, String pkg) {
+        expireAfterStandby(ctx);
+        return unlocked.containsKey(pkg);
+    }
+
+    static synchronized void screenOff() {
+        screenOffAt = System.currentTimeMillis();
+    }
+
+    /** Screen back on: an unlock survives a standby shorter than the relock time. */
+    static synchronized void screenOn(Context ctx) {
+        expireAfterStandby(ctx);
+        screenOffAt = 0;
+    }
+
+    private static void expireAfterStandby(Context ctx) {
+        if (screenOffAt == 0) return;
+        long limit = new FamilyStore(ctx).relockMinutes() * 60_000L;
+        if (System.currentTimeMillis() - screenOffAt >= limit) unlocked.clear();
+    }
+
+    /**
+     * Starts the intent if the package is open; otherwise shows the PIN pad, which grants the package and starts
+     * the intent when the PIN is right. Returns true when the PIN pad took over.
+     */
+    static boolean launch(Context ctx, String pkg, Intent intent) {
+        if (!needsPin(ctx, pkg)) return false;
+        ctx.startActivity(FamilyPinActivity.forLaunch(ctx, pkg, intent));
+        return true;
+    }
+
+    static String pkgOf(Intent intent) {
+        if (intent == null) return null;
+        ComponentName c = intent.getComponent();
+        if (c != null) return c.getPackageName();
+        return intent.getPackage();
+    }
+}

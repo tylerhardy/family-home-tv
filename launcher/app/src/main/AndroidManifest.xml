@@ -8,6 +8,10 @@
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- family: the companion web app (family/companion/); the TV fetches its settings over HTTPS -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- family: the companion page's "Turn on" wakes the screen when the TV is in light standby -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <!-- Needed since Android 10 to read the Wi-Fi network name for the network pill. Never requested at
          runtime: build-and-install grants it with pm grant, so lint's Android 12 "ask for COARSE with
@@ -25,6 +29,10 @@
     <!-- Android 11+ package visibility: lets the launcher list the TV apps it shows as tiles, and the
          apps that declare a module card (docs/specs/card.md). -->
     <queries>
+        <!-- The companion's remote: TCL's quick settings and input panels, started as the remote's Menu and Input
+             buttons would (FamilyGuardService.runCommand). -->
+        <package android:name="com.android.tv.settings" />
+        <package android:name="com.tcl.suspension" />
         <!-- Fire TV: the Appstore advertises only a LAUNCHER activity, so it is added to the grid separately. -->
         <package android:name="com.amazon.venezia" />
         <!-- The standard settings handlers, so package visibility doesn't hide them and send the pills to a vendor fallback by mistake. -->
@@ -254,5 +262,108 @@
                 android:name="android.accessibilityservice"
                 android:resource="@xml/input_key_service" />
         </service>
+        <!-- family: begin. The family fork's PIN pad, parent area and extra Home tiles (family/README.md). -->
+        <activity
+            android:name=".FamilyPinActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.gathin.tvhome.family"
+            android:screenOrientation="landscape" />
+        <activity
+            android:name=".FamilyParentActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:screenOrientation="landscape" />
+        <activity
+            android:name=".FamilyTileActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+        <activity-alias
+            android:name=".FamilyTileXbox"
+            android:banner="@drawable/family_banner_xbox"
+            android:targetActivity=".FamilyTileActivity"
+            android:exported="true"
+            android:label="@string/family_tile_xbox"
+            android:icon="@drawable/family_ic_gamepad">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".FamilyTileSwitch"
+            android:banner="@drawable/family_banner_switch"
+            android:targetActivity=".FamilyTileActivity"
+            android:exported="true"
+            android:label="@string/family_tile_switch"
+            android:icon="@drawable/family_ic_gamepad">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".FamilyTileSteamLink"
+            android:banner="@drawable/family_banner_steamlink"
+            android:targetActivity=".FamilyTileActivity"
+            android:exported="true"
+            android:label="@string/family_tile_steamlink"
+            android:icon="@drawable/family_ic_gamepad">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".FamilyTilePc"
+            android:banner="@drawable/family_banner_pc"
+            android:targetActivity=".FamilyTileActivity"
+            android:exported="true"
+            android:label="@string/family_tile_pc"
+            android:icon="@drawable/family_ic_pc">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".FamilyTileParent"
+            android:banner="@drawable/family_banner_parent"
+            android:targetActivity=".FamilyTileActivity"
+            android:exported="true"
+            android:label="@string/family_tile_parent"
+            android:icon="@drawable/family_ic_parent">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <!-- The gatekeeper: covers a locked app with the PIN pad wherever it was opened from. -->
+        <!-- family: lets Android hand the gatekeeper the media sessions' titles (FamilyMediaListener says how to allow it) -->
+        <service
+            android:name=".FamilyMediaListener"
+            android:exported="true"
+            android:label="Family TV now playing"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+        <service
+            android:name=".FamilyGuardService"
+            android:exported="false"
+            android:label="@string/family_guard_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/family_guard_service" />
+        </service>
+        <!-- family: end -->
     </application>
 </manifest>

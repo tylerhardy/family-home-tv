@@ -438,9 +438,17 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     };
     /** Keeps the Home clocks moving on Android before 12 when the firmware stops ACTION_TIME_TICK (see ClockRefresh). */
     private ClockRefresh clockRefresh;
+    /** family: the padlocks follow a change from the companion page while Home is in front. */
+    private final FamilyCompanion.Listener companion = () -> handler.post(this::refreshBadges);
+
+    private void refreshBadges() {
+        if (adapter != null && grid != null) adapter.refreshBadges(grid);
+    }
+
     private final Runnable minuteTick = new Runnable() {
         @Override
         public void run() {
+            refreshBadges();   // family: free time starting or ending while Home is in front
             updateGreeting();
             updatePanel();
             // The pill follows the network callbacks and each return to Home; only the festive light follows the
@@ -475,6 +483,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         if (cfg.restoreKeyServices) ServiceRepair.restore(this);
         settingsRevision = settingsRevision();
         applyViewInputsHandler(cfg.handleViewInputs);
+        FamilyTileActivity.syncInputTiles(this);   // family: hide input tiles with no input
         settingsKeycodes = cfg.settingsKeycodes;
         settingsKeyPanel = cfg.settingsKeyPanel;
         settingsKeyClearTask = cfg.settingsKeyClearTask;
@@ -1109,6 +1118,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         super.onResume();
         resumed = true;
         inFront = true;
+        FamilyGate.backHome();   // family: back on Home, every PIN unlock and the parent session end
+        if (adapter != null) adapter.notifyDataSetChanged();   // family: lock badges follow the free window
+        FamilyCompanion.addListener(companion);   // family: and a change from the phone while Home is in front
+        FamilyCompanion.sync(this);
         // A festival that started or ended while Home was in the background: rebuild with or without it.
         if (festive != festival.active(LocalDate.now())) {
             recreate();
@@ -1324,6 +1337,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     @Override
     protected void onPause() {
         super.onPause();
+        FamilyCompanion.removeListener(companion);   // family
         resumed = false;
         inFront = false;
         // No UP reaches a paused Home, so a vendor-key hold it saw go down would still open its app later.
@@ -3782,6 +3796,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      *  the same path the Inputs menu's own rows use, instead of opening the input's owning app normally. */
     @Override
     public void onOpenInput(String inputId) {
+        if (FamilyGate.launch(this, liveTvPkg, FamilyTileActivity.inputIntent(inputId))) return;   // family: PIN first
         openInput(inputId);
     }
 

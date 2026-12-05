@@ -1,0 +1,12 @@
+# Themes on the Parent > Theme switcher, built into the launcher from themes/<name>. The first is the default.
+# family/tools/sync-looks.sh copies them into the app's assets; family/theme/config.json is the base they go over.
+cinematic
+scenes
+ambient-glass
+aerial
+nature-calm
+twilight
+family
+christmas
+halloween
+new-year

@@ -56,6 +56,12 @@ SHIPPED = {
     "android.permission.WRITE_SECURE_SETTINGS",
     "yandex.tv.permission.ACCESS_TV_SOURCE",
 }
+# Family Home TV: the one place this fork leaves the rule. The companion (FamilyCompanion.java) syncs the
+# parent settings with the household's own server over HTTPS, so the launcher asks for INTERNET, and WAKE_LOCK
+# to finish a sync with the screen off. Nothing else may reach the network; the checks below still hold for
+# every other file and every other permission.
+FAMILY_PERMISSIONS = {INTERNET, "android.permission.WAKE_LOCK"}
+FAMILY_NETWORK_SOURCES = {"FamilyCompanion.java"}
 
 # The shapes a network connection is opened with, in plain Java and in the libraries that wrap it. A
 # mention is enough: `java.net.` covers URL, URLConnection and the socket classes, and an import of
@@ -118,7 +124,8 @@ def java_files(root=None):
 
 class TreeTest(unittest.TestCase):
     def test_the_launcher_declares_no_network_permission(self):
-        found = network_permissions(permissions_in(MANIFEST.read_text(encoding="utf-8")))
+        found = [n for n in network_permissions(permissions_in(MANIFEST.read_text(encoding="utf-8")))
+                 if n not in FAMILY_PERMISSIONS]
         self.assertEqual([], found,
                          "launcher/app/src/main/AndroidManifest.xml declares %s: the launcher is "
                          "offline on purpose (AGENTS.md, docs/DOS-AND-DONTS.md), and a build that "
@@ -127,7 +134,7 @@ class TreeTest(unittest.TestCase):
     def test_the_manifest_declares_only_the_permissions_it_ships(self):
         names = permissions_in(MANIFEST.read_text(encoding="utf-8"))
         self.assertGreaterEqual(len(names), 3, "no permission was read out of the manifest")
-        added = unreviewed_permissions(names)
+        added = [n for n in unreviewed_permissions(names) if n not in FAMILY_PERMISSIONS]
         self.assertEqual([], added,
                          "AndroidManifest.xml asks for %s, which the launcher did not ship before: "
                          "every permission is shown on the owner's TV, so one is added here together "
@@ -138,6 +145,8 @@ class TreeTest(unittest.TestCase):
         self.assertGreaterEqual(len(files), 60, "the sweep read %d Java files" % len(files))
         bad = []
         for path in files:
+            if path.name in FAMILY_NETWORK_SOURCES:
+                continue
             for shape in network_calls(path.read_text(encoding="utf-8")):
                 bad.append("%s: %s" % (path.relative_to(ROOT), shape))
         self.assertEqual([], bad, "a launcher source reaches for the network:\n" + "\n".join(bad))
@@ -179,8 +188,8 @@ class TheManifestReader(unittest.TestCase):
 
     def test_the_shipped_manifest_is_quiet(self):
         names = permissions_in(MANIFEST.read_text(encoding="utf-8"))
-        self.assertEqual([], network_permissions(names))
-        self.assertEqual([], unreviewed_permissions(names))
+        self.assertEqual([], [n for n in network_permissions(names) if n not in FAMILY_PERMISSIONS])
+        self.assertEqual([], [n for n in unreviewed_permissions(names) if n not in FAMILY_PERMISSIONS])
 
 
 class TheSweepOverTheSources(unittest.TestCase):

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">
+<defs><linearGradient id="bg2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b7cf5"/><stop offset="1" stop-color="#7c4dea"/></linearGradient></defs>
+<rect width="640" height="360" fill="url(#bg2)"/>
+<g transform="translate(18,52) scale(0.5)">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#3b7cf5"/><stop offset="1" stop-color="#7c4dea"/></linearGradient>
+    <linearGradient id="scr" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1b2d6b"/><stop offset="1" stop-color="#2a1a5e"/></linearGradient>
+  </defs>
+  
+  <path d="M206 392 L186 424 M306 392 L326 424" stroke="#fff" stroke-width="20" stroke-linecap="round"/>
+  <rect x="92" y="128" width="328" height="252" rx="44" fill="#fff"/>
+  <rect x="116" y="152" width="280" height="204" rx="26" fill="url(#scr)"/>
+  <path d="M256 186 L332 246 L318 246 L318 318 L194 318 L194 246 L180 246 Z" fill="#ffc94a" stroke="#ffc94a" stroke-width="10" stroke-linejoin="round"/>
+  <path d="M256 304 C226 284 218 270 218 258 C218 245 228 237 239 237 C247 237 253 241 256 247 C259 241 265 237 273 237 C284 237 294 245 294 258 C294 270 286 284 256 304 Z" fill="#f2486b"/>
+</g>
+<text x="300" y="168" font-family="Inter, Roboto, 'Noto Sans', sans-serif" font-weight="800" font-size="64" fill="#fff">Family</text>
+<text x="300" y="242" font-family="Inter, Roboto, 'Noto Sans', sans-serif" font-weight="800" font-size="64" fill="#fff" fill-opacity=".92">Home TV</text>
+</svg>

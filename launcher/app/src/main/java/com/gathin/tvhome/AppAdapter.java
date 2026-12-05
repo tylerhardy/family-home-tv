@@ -291,7 +291,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         for (ResolveInfo ri : found) {
             if (ri.activityInfo == null) continue;
             String pkg = ri.activityInfo.packageName;
-            if (pkg.equals(ctx.getPackageName()) || !ri.activityInfo.exported
+            if ((pkg.equals(ctx.getPackageName()) && !FamilyTiles.isTile(ri.activityInfo.name))   // family: our tiles
+                    || !ri.activityInfo.exported
                     || !LibraryApps.visible(tvPackages.contains(pkg), hidden.contains(pkg), added.contains(pkg), removed.contains(pkg))) continue;
             ComponentName component = new ComponentName(pkg, ri.activityInfo.name);
             Cards.Card card = cardByPkg.get(pkg);
@@ -320,7 +321,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             // The owner's own order first; tiles it does not know (new installs) follow by the rule below.
             int saved = Order.compare(savedRanks, a.component.flattenToShortString(), b.component.flattenToShortString());
             if (saved != 0) return saved;
-            int fa = favourites.indexOf(a.pkg), fb = favourites.indexOf(b.pkg);
+            int fa = FamilyTiles.rank(favourites, a.component), fb = FamilyTiles.rank(favourites, b.component);   // family
             if (fa >= 0 || fb >= 0) {
                 if (fa < 0) return 1;
                 if (fb < 0) return -1;
@@ -460,6 +461,19 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         return new Holder(v, listener, animations, advancedEffects, reducedMotion, restNameAlpha, focusOvershoot);
     }
 
+    /** family: the padlocks again on the tiles on screen, without rebinding them, so focus and animations stay. */
+    @SuppressWarnings("deprecation")
+    void refreshBadges(RecyclerView grid) {
+        for (int i = 0; i < grid.getChildCount(); i++) {
+            RecyclerView.ViewHolder vh = grid.getChildViewHolder(grid.getChildAt(i));
+            int pos = vh.getAdapterPosition();
+            if (!(vh instanceof Holder) || pos == RecyclerView.NO_POSITION || pos >= items.size() || isLibraryAt(pos)) continue;
+            Entry e = items.get(pos);
+            if (e.kind == Entry.EMPTY) continue;
+            FamilyTiles.bindBadge(((Holder) vh).card, e.kind == Entry.APP || e.kind == Entry.CARD ? e.component : null);
+        }
+    }
+
     @Override
     @SuppressWarnings("deprecation")
     public void onBindViewHolder(@NonNull RecyclerView.ViewHolder holder, int position) {
@@ -514,6 +528,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             h.label.setText(e.label);
             h.label.setVisibility(uniformTiles ? View.GONE : View.VISIBLE);
         }
+        FamilyTiles.bindBadge(h.card, e.kind == Entry.APP || e.kind == Entry.CARD ? e.component : null);   // family
         h.card.setOnClickListener(v -> launch(e));
         h.card.setOnLongClickListener(v -> {
             if (tileMenu) {
@@ -558,6 +573,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             if (ctx.getPackageManager().resolveActivity(byAction, 0) != null) i = byAction;
         }
         try {
+            if (FamilyTiles.interceptLaunch(ctx, e.component, i)) return;   // family: PIN first
             ctx.startActivity(i);
             if (cinematic) LastOpened.record(ctx, e.pkg);
             if (advancedEffects && !reducedMotion && ctx instanceof Activity) {

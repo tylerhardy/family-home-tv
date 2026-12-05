@@ -1,0 +1,1003 @@
+#!/usr/bin/env python3
+"""Companion server for the family TV: one settings document, shared by the phone page and the TV.
+
+    server.py [--port 8765] [--data DIR]
+    server.py --data DIR --set-password      set the parent password (asks for it; or reads it from stdin)
+
+Two kinds of caller, told apart by path:
+
+  /, /api/...   the phone page, for a parent. It asks for the parent password (/login) and keeps a session cookie
+                for SESSION_DAYS days; the password is stored as a scrypt hash in DIR/parent_password, the sessions
+                as SHA-256 hashes in DIR/sessions.json. Until a password is set the page refuses everyone. Wrong
+                passwords lock the login for a while, growing to LOCK_MAX_S. With TRUST_PROXY_AUTH=1 the server
+                does no login of its own and trusts the proxy in front (Authelia or similar forward auth) for
+                every page request, taking the user's name from Remote-User: only ever behind such a proxy.
+  /tv/...       the TV. Authenticated by a bearer token (the file TV_TOKEN_FILE names, TV_TOKEN, or DIR/tv_token);
+                only its SHA-256 is compared.
+
+PIN requests: while a PIN screen is open the TV registers it (PUT /tv/ask) and polls GET /tv/ask?id=... every 2 s,
+so a parent can Allow it from the page (PUT /api/ask) without typing the PIN in front of the children. "Ask a parent"
+on that screen sends the same id with asked=true, which also posts to Discord when DISCORD_WEBHOOK_FILE names a
+webhook (at most once per PING_GAP seconds). Leaving the screen cancels it (DELETE /tv/ask?id=...); a request the TV
+stops polling for ASK_STALE seconds lapses. One request at a time, the newest wins; an Allow is good for that one
+request. In memory only: a restart drops them, and the PIN still works.
+
+The document has a revision. Whoever writes bumps it; last write wins. The TV holds GET /tv/wait open (up to WAIT_S
+seconds); it answers the moment the page changes something (settings, a message, a snapshot request), and the TV then
+pulls with the revision it last applied and gets the document only when the server's is newer. The gatekeeper also
+syncs once a minute, in case a wait was lost. When the parent changes something on the TV,
+the TV pushes its document up and the server takes it as the new revision. The TV also reports what it has
+(installed apps, built-in themes) so the page can list them by name.
+
+Status and activity: the TV reports what is on screen (PUT /tv/status: the app in front, the screen, and the title
+from Android's media session where the app publishes one) and what happened on it (PUT /tv/event: a PIN unlock, a
+lockout). The server keeps the current status in memory and an activity log of the last ACTIVITY_DAYS days in
+DIR/activity.json, which the page reads from /api/activity.
+
+Snapshots: PUT /api/snapshot asks; the TV hears it through /tv/wait, takes a screenshot (its accessibility service
+can) and uploads a JPEG to PUT /tv/snapshot?id=...; the page fetches /api/snapshot and /api/snapshot.jpg. Kept in
+memory only, for SNAP_KEEP seconds. Protected video (Netflix, Disney+, live TV, HDMI) comes out black; the TV says so.
+
+Remote: the Remote tab sends key presses and text through the TV's own remote service (atvremote.py, the protocol
+the Google TV phone app uses), not through the launcher. PUT /api/remote/pair starts pairing (the TV shows a code)
+and PUT /api/remote/pair {code} finishes it; the client certificate and a 'paired' marker live in DIR/remote/.
+PUT /api/remote {key} or {text}; GET /api/remote is the connection state.
+
+Standard library only (plus the openssl CLI the image has), so the container is just python:3-slim.
+"""
+import argparse
+import datetime as dt
+import getpass
+import secrets
+import hashlib
+import hmac
+import json
+import os
+import re
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+import atvremote
+
+HERE = Path(__file__).resolve().parent
+PKG = re.compile(r"^[A-Za-z0-9_.]{1,200}(/[A-Za-z0-9_.$]{1,200})?$")
+HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+ACCESS = ("pin", "free", "open")
+ICONS = {"/tv/icons/icon.svg": "image/svg+xml", "/tv/icons/icon-192.png": "image/png",
+         "/tv/icons/icon-512.png": "image/png", "/tv/icons/apple-touch-icon.png": "image/png",
+         "/tv/icons/manifest.webmanifest": "application/manifest+json"}
+LOCK = threading.Lock()
+ASK_STALE, PING_GAP = 20, 60
+ASK_ID = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+
+DEFAULTS = {
+    "window_on": True,
+    "window_skip": None,          # YYYY-MM-DD, the start date of the one free time skipped
+    "window_start": "00:00",       # start equal to end: no hours set yet
+    "window_end": "00:00",
+    "relock_minutes": 30,
+    "access": {},                 # package -> pin | free | open; a package not listed keeps the TV's own value
+    "look": None,                 # a built-in theme name
+    "bonus_until": None,          # Free time now: an ISO instant it ends at, or null
+    "locked": False,              # Lock now: everything asks for the PIN
+    "volume_max": None,           # 1..100: the TV pulls the volume back to this; null for no limit
+    "sleep_at": None,             # sleep timer: an ISO instant the TV turns itself off at, or null
+}
+COMMANDS = ("home", "off", "on", "volume", "mute", "unmute", "input", "menu", "sources")
+# Remote keys the TV's remote service drops (its key map lacks them) or never sends: the launcher opens their
+# panel instead, as a command.
+VIA_LAUNCHER = {"menu": "menu", "input": "sources"}
+MSG_MAX, MSG_TTL = 140, 300
+WAIT_S = 45                       # under Cloudflare's 100 s and Traefik's timeouts
+ACTIVITY_DAYS, ACTIVITY_MAX = 8, 5000
+SNAP_MAX, SNAP_KEEP, SNAP_ASK_S = 4 * 1024 * 1024, 600, 60
+EVENT_KINDS = ("unlock", "lockout", "parent")
+STALE_S = 180                     # a TV that hasn't reported for this long is treated as off
+SESSION_DAYS, SESSIONS_MAX = 30, 20
+COOKIE = "fht_session"
+LOCK_AFTER, LOCK_MAX_S = 5, 900   # wrong passwords before the login locks; the longest lock
+
+
+class Auth:
+    """The parent login: one password, sessions as cookies. trust_proxy turns it off (forward auth in front)."""
+
+    def __init__(self, data, trust_proxy=False):
+        self.trust_proxy = trust_proxy
+        self.pw_path, self.sess_path = data / "parent_password", data / "sessions.json"
+        self.lock = threading.Lock()
+        self.fails, self.locked_until = 0, 0.0
+        try:
+            self.sessions = json.loads(self.sess_path.read_text()) if self.sess_path.exists() else {}
+        except (OSError, ValueError):
+            self.sessions = {}
+
+    def has_password(self):
+        return self.pw_path.exists() and self.pw_path.read_text().strip() != ""
+
+    @staticmethod
+    def _hash(pw, salt, n=2 ** 14, r=8, p=1):
+        return hashlib.scrypt(pw.encode(), salt=salt, n=n, r=r, p=p, maxmem=64 * 1024 * 1024, dklen=32)
+
+    def set_password(self, pw):
+        if len(pw) < 8:
+            raise ValueError("at least 8 characters")
+        salt = os.urandom(16)
+        line = f"scrypt$16384$8$1${salt.hex()}${self._hash(pw, salt).hex()}"
+        tmp = self.pw_path.with_suffix(".tmp")
+        tmp.write_text(line)
+        os.chmod(tmp, 0o600)
+        tmp.replace(self.pw_path)
+        with self.lock:                           # a new password ends every session
+            self.sessions = {}
+            self._save()
+
+    def _check(self, pw):
+        try:
+            _, n, r, p, salt, want = self.pw_path.read_text().strip().split("$")
+            got = self._hash(pw, bytes.fromhex(salt), int(n), int(r), int(p))
+            return hmac.compare_digest(got, bytes.fromhex(want))
+        except (OSError, ValueError):
+            return False
+
+    def login(self, pw):
+        """A new session token, or raises ValueError with what to tell the parent."""
+        with self.lock:
+            wait = self.locked_until - time.time()
+            if wait > 0:
+                raise ValueError(f"Too many tries. Try again in {int(wait // 60) + 1} min.")
+        ok = self._check(pw or "")
+        with self.lock:
+            if not ok:
+                self.fails += 1
+                if self.fails >= LOCK_AFTER:
+                    self.locked_until = time.time() + min(60 * 2 ** (self.fails - LOCK_AFTER), LOCK_MAX_S)
+                raise ValueError("Wrong password.")
+            self.fails = 0
+            token = secrets.token_urlsafe(32)
+            now = time.time()
+            self.sessions = {k: v for k, v in self.sessions.items() if v > now}
+            while len(self.sessions) >= SESSIONS_MAX:
+                self.sessions.pop(min(self.sessions, key=self.sessions.get))
+            self.sessions[hashlib.sha256(token.encode()).hexdigest()] = now + SESSION_DAYS * 86400
+            self._save()
+            return token
+
+    def valid(self, token):
+        if not token:
+            return False
+        exp = self.sessions.get(hashlib.sha256(token.encode()).hexdigest())
+        return bool(exp and exp > time.time())
+
+    def logout(self, token):
+        with self.lock:
+            if token and self.sessions.pop(hashlib.sha256(token.encode()).hexdigest(), None):
+                self._save()
+
+    def _save(self):
+        tmp = self.sess_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.sessions))
+        os.chmod(tmp, 0o600)
+        tmp.replace(self.sess_path)
+
+
+LOGIN_HTML = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Family Home TV</title>
+<link rel="icon" href="tv/icons/icon.svg"><link rel="apple-touch-icon" href="tv/icons/apple-touch-icon.png">
+<link rel="manifest" href="tv/icons/manifest.webmanifest">
+<style>:root{color-scheme:light dark;--bg:#f6f6f8;--fg:#1c1c22;--card:#fff;--line:#d8d8e0;--accent:#5b5bd6;--bad:#c62828}
+@media (prefers-color-scheme:dark){:root{--bg:#121216;--fg:#ececf1;--card:#1d1d24;--line:#33333d;--accent:#8b8bf0;--bad:#ef6b6b}}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}
+form{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:24px;width:min(340px,calc(100vw - 32px));box-sizing:border-box}
+h1{font-size:20px;margin:0 0 16px}input,button{font:inherit;width:100%;box-sizing:border-box;padding:12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--fg)}
+button{margin-top:12px;background:var(--accent);color:#fff;border:0}p{margin:12px 0 0}.bad{color:var(--bad)}</style></head>
+<body><form method="post" action="login"><h1>Family Home TV</h1>{body}</form></body></html>"""
+
+
+class Hub:
+    """A change counter the TV waits on. It starts at the boot time in ms, so a restart never repeats a value."""
+
+    def __init__(self):
+        self.v = int(time.time() * 1000)
+        self.cond = threading.Condition()
+
+    def bump(self):
+        with self.cond:
+            self.v += 1
+            self.cond.notify_all()
+
+    def wait(self, have, timeout):
+        with self.cond:
+            self.cond.wait_for(lambda: self.v != have, timeout)
+            return self.v
+
+
+class Activity:
+    """What happened on the TV, newest last, as small dicts: {"t": epoch s, "k": kind, ...}."""
+
+    def __init__(self, path):
+        self.path = path
+        try:
+            self.events = json.loads(path.read_text()) if path.exists() else []
+        except ValueError:
+            self.events = []
+
+    def add(self, kind, at=None, **fields):
+        t = time.time()
+        self.events.append(dict(fields, t=round(at or t), k=kind))
+        cut = t - ACTIVITY_DAYS * 86400
+        self.events = [e for e in self.events if e["t"] >= cut][-ACTIVITY_MAX:]
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.events))
+        os.replace(tmp, self.path)
+
+
+def short(v, n):
+    return None if v is None else " ".join(str(v).split())[:n] or None
+
+
+def settings_events(old, new, by, activity):
+    """Activity lines for the changes a parent cares to see: the lock and free time now."""
+    if bool(old.get("locked")) != bool(new.get("locked")):
+        activity.add("lock", on=bool(new.get("locked")), by=by)
+    if old.get("bonus_until") != new.get("bonus_until"):
+        activity.add("free", until=new.get("bonus_until"), by=by)
+    if old.get("sleep_at") != new.get("sleep_at") and by != "tv":   # the TV clears it when it fires
+        activity.add("sleep", at=None, until=new.get("sleep_at"), by=by)
+    if old.get("volume_max") != new.get("volume_max"):
+        activity.add("volmax", v=new.get("volume_max"), by=by)
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+class Asks:
+    """The one open PIN request from the TV, kept in memory."""
+
+    def __init__(self):
+        self.cur = None           # {"id", "pkg", "label", "at", "seen", "asked", "state"}
+        self.pinged_at = 0.0      # state: pending | allowed | denied | used | expired
+
+    def expire(self, t):
+        if self.cur and self.cur["state"] in ("pending", "allowed") and t - self.cur["seen"] > ASK_STALE:
+            self.cur["state"] = "expired"
+
+    def register(self, rid, pkg, label, asked, t):
+        """The TV's PIN screen is open (asked=False) or the child pressed Ask a parent (asked=True).
+        True when Discord should hear about it."""
+        self.expire(t)
+        if not self.cur or self.cur["id"] != rid:
+            self.cur = {"id": rid, "pkg": pkg, "label": label, "at": t, "seen": t, "asked": False, "state": "pending"}
+        c = self.cur
+        c["seen"] = t
+        if not asked or c["asked"] or c["state"] != "pending":
+            return False
+        c["asked"] = True
+        if t - self.pinged_at < PING_GAP:
+            return False
+        self.pinged_at = t
+        return True
+
+    def poll(self, rid, t):
+        """The TV's view of its request. An Allow is handed over once, then the request is used up."""
+        self.expire(t)
+        if not self.cur or self.cur["id"] != rid:
+            return "expired"
+        self.cur["seen"] = t
+        state = self.cur["state"]
+        if state == "allowed":
+            self.cur["state"] = "used"
+        return state
+
+    def cancel(self, rid):
+        if self.cur and self.cur["id"] == rid:
+            self.cur = None
+
+    def answer(self, rid, allow, t):
+        self.expire(t)
+        if not self.cur or self.cur["id"] != rid or self.cur["state"] != "pending":
+            return False
+        self.cur["state"] = "allowed" if allow else "denied"
+        return True
+
+    def public(self, t):
+        self.expire(t)
+        if not self.cur or self.cur["state"] != "pending":
+            return None
+        c = self.cur
+        return {"id": c["id"], "pkg": c["pkg"], "label": c["label"], "asked": c["asked"],
+                "at": dt.datetime.fromtimestamp(c["at"], dt.timezone.utc).isoformat(timespec="seconds")}
+
+
+def wake_on_lan(mac, ip=None):
+    """Best effort: a magic packet to the LAN broadcast and to the TV's address. Many TVs ignore it in deep
+    standby; harmless either way."""
+    try:
+        raw = bytes.fromhex(mac.replace(":", "").replace("-", ""))
+        if len(raw) != 6:
+            return
+        pkt = b"\xff" * 6 + raw * 16
+        import socket
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as so:
+            so.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+            for target in filter(None, ("255.255.255.255", ip)):
+                for port in (9, 7):
+                    try:
+                        so.sendto(pkt, (target, port))
+                    except OSError:
+                        pass
+    except ValueError:
+        pass
+
+
+def ping_discord(url, label, page):
+    """Best effort, off the request thread: a failed post never blocks the TV."""
+    def post():
+        body = json.dumps({"content": f"📺 The TV is asking for a parent: **{label}**. Allow or not: {page}",
+                           "allowed_mentions": {"parse": []}}).encode()
+        req = urllib.request.Request(url, data=body, method="POST",
+                                     headers={"Content-Type": "application/json", "User-Agent": "tv-companion"})
+        try:
+            urllib.request.urlopen(req, timeout=10).close()
+        except Exception as e:
+            sys.stderr.write("discord ping failed: %s\n" % type(e).__name__)
+    threading.Thread(target=post, daemon=True).start()
+
+
+def validate(s):
+    """A clean copy of a settings document, or ValueError naming the first bad field."""
+    if not isinstance(s, dict):
+        raise ValueError("settings must be an object")
+    out = {}
+    out["window_on"] = bool(s.get("window_on", True))
+    skip = s.get("window_skip")
+    if skip is not None:
+        try:
+            dt.date.fromisoformat(skip)
+        except (TypeError, ValueError):
+            raise ValueError("window_skip must be YYYY-MM-DD or null")
+    out["window_skip"] = skip
+    for k in ("window_start", "window_end"):
+        v = s.get(k, DEFAULTS[k])
+        if not isinstance(v, str) or not HHMM.match(v):
+            raise ValueError(f"{k} must be HH:MM")
+        out[k] = v
+    r = s.get("relock_minutes", 30)
+    if not isinstance(r, int) or not 1 <= r <= 1440:
+        raise ValueError("relock_minutes must be 1 to 1440")
+    out["relock_minutes"] = r
+    acc = s.get("access", {})
+    if not isinstance(acc, dict) or len(acc) > 500:
+        raise ValueError("access must be an object")
+    for pkg, a in acc.items():
+        if not PKG.match(pkg) or a not in ACCESS:
+            raise ValueError(f"access[{pkg!r}] must be one of {ACCESS}")
+    out["access"] = dict(acc)
+    look = s.get("look")
+    if look is not None and (not isinstance(look, str) or not re.match(r"^[a-z0-9_-]{1,40}$", look)):
+        raise ValueError("look must be a theme name")
+    out["look"] = look
+    bonus = s.get("bonus_until")
+    if bonus is not None:
+        try:
+            end = dt.datetime.fromisoformat(str(bonus).replace("Z", "+00:00"))
+            if end.tzinfo is None:
+                raise ValueError
+        except ValueError:
+            raise ValueError("bonus_until must be an ISO time with a zone, or null")
+        if end > dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=12):
+            raise ValueError("bonus_until is at most 12 hours away")
+        bonus = end.astimezone(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    out["bonus_until"] = bonus
+    out["locked"] = bool(s.get("locked", False))
+    vm = s.get("volume_max")
+    if vm is not None and (not isinstance(vm, int) or not 1 <= vm <= 100):
+        raise ValueError("volume_max must be 1 to 100, or null")
+    out["volume_max"] = vm
+    sleep = s.get("sleep_at")
+    if sleep is not None:
+        try:
+            end = dt.datetime.fromisoformat(str(sleep).replace("Z", "+00:00"))
+            if end.tzinfo is None:
+                raise ValueError
+        except ValueError:
+            raise ValueError("sleep_at must be an ISO time with a zone, or null")
+        if end > dt.datetime.now(dt.timezone.utc) + dt.timedelta(hours=24):
+            raise ValueError("sleep_at is at most 24 hours away")
+        sleep = end.astimezone(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    out["sleep_at"] = sleep
+    return out
+
+
+class Store:
+    def __init__(self, path):
+        self.path = path
+        if path.exists():
+            self.doc = json.loads(path.read_text())
+        else:
+            self.doc = {"rev": 0, "updated": None, "by": None, "settings": dict(DEFAULTS),
+                        "tv": {"apps": [], "looks": [], "seen": None, "rev": None}}
+
+    def save(self):
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.doc, indent=2))
+        os.replace(tmp, self.path)
+
+    def put_settings(self, settings, by, activity=None):
+        new = validate(settings)
+        if activity is not None:
+            settings_events(self.doc["settings"], new, by, activity)
+        self.doc["settings"] = new
+        self.doc["rev"] += 1
+        self.doc["updated"] = now()
+        self.doc["by"] = by
+        self.save()
+        return self.doc["rev"]
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "family-companion"
+    store = None
+    token_sha = None
+    asks = None
+    message = None                # {"id": epoch ms, "text", "at": epoch s}; ids survive a restart's reset
+    discord = None
+    page_url = None
+    hub = None
+    wol_mac = None
+    wol_ip = None
+    activity = None
+    status = None                 # the TV's last report, plus "seen" (epoch s) and "since" (when the app came up)
+    seen_saved = 0.0              # when tv.seen was last written to disk
+    command = None                # {"id", "action", "value", "at", "state": waiting|done|failed, "error"}
+    remote = None                 # atvremote.Remote once paired
+    pairing = None                # atvremote.Pairing while a code is on the TV
+    remote_dir = None
+    auth = None
+    snap = None                   # {"id", "state": waiting|ready|failed, "at", "jpeg", "protected", "label", "error"}
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("%s %s\n" % (self.command, self.path.split("?")[0]))
+
+    def send(self, code, body=b"", ctype="application/json"):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def body(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n > 256 * 1024:
+            raise ValueError("body too large")
+        return json.loads(self.rfile.read(n) or b"null")
+
+    def cookie(self):
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == COOKIE:
+                return v
+        return None
+
+    def who(self):
+        """The parent's name for the activity log, or None when the page request isn't logged in."""
+        if self.auth.trust_proxy:
+            return self.headers.get("Remote-User") or "phone"
+        return "parent" if self.auth.valid(self.cookie()) else None
+
+    def same_origin(self):
+        """A browser names the page that sent a request; one from another site is refused."""
+        origin = self.headers.get("Origin")
+        return not origin or urllib.parse.urlsplit(origin).netloc == self.headers.get("Host")
+
+    def gate(self, path):
+        """For the page and /api/: answer and return True when the caller may not go on."""
+        if not (path in ("/", "/index.html") or path.startswith("/api/")):
+            return False
+        if self.command != "GET" and not self.same_origin():
+            self.send(403, {"error": "cross-site request"})
+            return True
+        if self.who() is not None:
+            return False
+        if path.startswith("/api/"):
+            self.send(401, {"error": "log in", "login": "login"})
+        else:
+            self.redirect("login")
+        return True
+
+    def redirect(self, where, cookie=None):
+        self.send_response(303)
+        self.send_header("Location", where)
+        if cookie is not None:
+            self.send_header("Set-Cookie", cookie)
+        self.send_header("Content-Length", "0")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+
+    def set_cookie(self, value, max_age):
+        secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" or os.environ.get("COOKIE_SECURE") == "1" else ""
+        return f"{COOKIE}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}"
+
+    def login_page(self, msg=None, code=200):
+        if self.auth.trust_proxy:
+            return self.redirect("./")
+        if not self.auth.has_password():
+            body = ("<p>No parent password is set yet. On the server, run:</p>"
+                    "<p><code>python3 server.py --data DIR --set-password</code></p>")
+        else:
+            body = ('<input type="password" name="password" autocomplete="current-password" aria-label="Parent password" '
+                    'placeholder="Parent password" required autofocus><button>Log in</button>')
+            if msg:
+                body += f'<p class="bad" role="alert">{msg}</p>'
+        return self.send(code, LOGIN_HTML.replace("{body}", body).encode(), "text/html; charset=utf-8")
+
+    def do_POST(self):
+        path = self.path.split("?")[0]
+        if path not in ("/login", "/logout"):
+            return self.send(404, {"error": "not found"})
+        if not self.same_origin():
+            return self.send(403, {"error": "cross-site request"})
+        if path == "/logout":
+            self.auth.logout(self.cookie())
+            return self.redirect("login", self.set_cookie("", 0))
+        if self.auth.trust_proxy or not self.auth.has_password():
+            return self.login_page()
+        n = int(self.headers.get("Content-Length") or 0)
+        form = urllib.parse.parse_qs(self.rfile.read(min(n, 4096)).decode(errors="replace"))
+        try:
+            token = self.auth.login((form.get("password") or [""])[0])
+        except ValueError as e:
+            sys.stderr.write("login refused\n")
+            return self.login_page(str(e), 401)
+        sys.stderr.write("login\n")
+        return self.redirect("./", self.set_cookie(token, SESSION_DAYS * 86400))
+
+    def tv_ok(self):
+        auth = self.headers.get("Authorization", "")
+        if not auth.startswith("Bearer ") or not self.token_sha:
+            return False
+        got = hashlib.sha256(auth[7:].strip().encode()).hexdigest()
+        return hmac.compare_digest(got, self.token_sha)
+
+    def snap_live(self):
+        sn = Handler.snap
+        if sn and time.time() - sn["at"] > SNAP_KEEP:
+            Handler.snap = sn = None
+        return sn
+
+    def public_snap(self):
+        sn = self.snap_live()
+        if not sn:
+            return None
+        return {k: sn.get(k) for k in ("id", "state", "protected", "label", "error")} | {
+            "at": dt.datetime.fromtimestamp(sn["at"], dt.timezone.utc).isoformat(timespec="seconds")}
+
+    def public_status(self):
+        st = Handler.status
+        if not st:
+            return None
+        out = {k: st.get(k) for k in ("screen", "pkg", "label", "title", "sub", "playing", "volume", "muted")}
+        iso = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat(timespec="seconds")
+        out["seen"], out["since"] = iso(st["seen"]), iso(st["since"])
+        out["stale"] = time.time() - st["seen"] > STALE_S
+        return out
+
+    def queue_command(self, action, value=None, log=True):
+        with LOCK:
+            cid = int(time.time() * 1000)
+            Handler.command = {"id": cid, "action": action, "value": value, "at": time.time(),
+                               "state": "waiting", "error": None}
+            if log:
+                self.activity.add("cmd", action=action, value=value, by=self.who())
+        self.hub.bump()
+        if action == "on" and self.wol_mac:
+            wake_on_lan(self.wol_mac, self.wol_ip)
+        return cid
+
+    def remote_state(self):
+        r, p = Handler.remote, Handler.pairing
+        out = {"paired": r is not None, "pairing": bool(p and p.sock and time.time() - p.started < 600),
+               "available": bool(Handler.wol_ip)}
+        return out | (r.state() if r else {"connected": False})
+
+    def put_remote(self, path, data):
+        by = self.who()
+        if path == "/api/remote/pair":
+            if not Handler.wol_ip:
+                raise ValueError("TV_IP is not set")
+            cert, key = atvremote.ensure_cert(Handler.remote_dir)
+            try:
+                if not data or not data.get("code"):
+                    Handler.pairing = atvremote.Pairing(Handler.wol_ip, cert, key)
+                    Handler.pairing.start()
+                    return self.send(200, self.remote_state())
+                if not Handler.pairing:
+                    raise atvremote.PairingError("start pairing first")
+                Handler.pairing.finish(data["code"])
+            except atvremote.PairingError as e:
+                if Handler.pairing and not Handler.pairing.sock:
+                    Handler.pairing = None            # the TV ended it; a local mismatch leaves the code open to retry
+                return self.send(400, {"error": str(e)})
+            except OSError as e:
+                Handler.pairing = None
+                return self.send(502, {"error": f"couldn't reach the TV: {e}"})
+            Handler.pairing = None
+            (Handler.remote_dir / "paired").write_text(now() + "\n")
+            with LOCK:
+                self.activity.add("remote", text="paired", by=by)
+            start_remote()
+            return self.send(200, self.remote_state())
+        r = Handler.remote
+        if not r:
+            return self.send(409, {"error": "pair the remote first"})
+        try:
+            if "text" in data:
+                text = str(data["text"])
+                if not 0 < len(text) <= 500:
+                    raise ValueError("text is 1 to 500 characters")
+                r.text(text)
+            else:
+                name, hold = data.get("key"), data.get("hold")
+                # A TV whose launcher reported no such panel (not a TCL) gets the plain key; a launcher too old to
+                # report panels keeps the panel.
+                panels = self.store.doc["tv"].get("panels")
+                if name in VIA_LAUNCHER and not hold and (panels is None or VIA_LAUNCHER[name] in panels):
+                    self.queue_command(VIA_LAUNCHER[name], log=False)
+                    return self.send(200, self.remote_state() | {"via": "launcher"})
+                if name not in atvremote.KEYS:
+                    raise ValueError("unknown key")
+                direction = {None: atvremote.SHORT, "start": atvremote.START_LONG, "end": atvremote.END_LONG}.get(hold)
+                if direction is None:
+                    raise ValueError("hold is start or end")
+                r.key(name, direction)
+                if name == "power":
+                    with LOCK:
+                        self.activity.add("remote", text="power", by=by)
+        except OSError as e:
+            return self.send(503, self.remote_state() | {"error": str(e)})
+        return self.send(200, self.remote_state())
+
+    # Phone page ----------------------------------------------------------------------------------------------
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path == "/login":
+            return self.login_page()
+        if self.gate(path):
+            return
+        if path in ("/", "/index.html"):
+            return self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+        if path in ICONS:
+            # Under /tv/ so they skip Authelia: a browser fetches the manifest and home-screen icons without the
+            # login cookie. Static images, nothing about the household.
+            return self.send(200, (HERE / "icons" / path.rsplit("/", 1)[1]).read_bytes(), ICONS[path])
+        if path in ("/healthz", "/tv/healthz"):
+            return self.send(200, {"ok": True})
+        if path == "/api/state":
+            with LOCK:
+                m = Handler.message
+                last = {"text": m["text"], "at": dt.datetime.fromtimestamp(m["at"], dt.timezone.utc).isoformat(
+                    timespec="seconds")} if m and time.time() - m["at"] < MSG_TTL else None
+                c = Handler.command
+                cmd = {k: c.get(k) for k in ("id", "action", "value", "state", "error")} if c \
+                    and time.time() - c["at"] < 120 else None
+                return self.send(200, dict(self.store.doc, own_login=not self.auth.trust_proxy,
+                                          ask=self.asks.public(time.time()), message=last,
+                                           status=self.public_status(), snap=self.public_snap(), command=cmd,
+                                           remote=self.remote_state()))
+        if path == "/api/remote":
+            return self.send(200, self.remote_state())
+        if path == "/api/activity":
+            with LOCK:
+                return self.send(200, {"events": self.activity.events, "now": round(time.time())})
+        if path == "/api/snapshot.jpg":
+            with LOCK:
+                sn = self.snap_live()
+                if not sn or sn["state"] != "ready":
+                    return self.send(404, {"error": "no snapshot"})
+                return self.send(200, sn["jpeg"], "image/jpeg")
+        if path == "/tv/wait":
+            if not self.tv_ok():
+                return self.send(401, {"error": "token"})
+            have = re.search(r"[?&]v=(-?\d+)", self.path)
+            v = self.hub.wait(int(have.group(1)) if have else -1, WAIT_S)
+            with LOCK:
+                sn = self.snap_live()
+                ask = sn["id"] if sn and sn["state"] == "waiting" and time.time() - sn["at"] < SNAP_ASK_S else 0
+                c = Handler.command
+                cmd = {k: c[k] for k in ("id", "action", "value")} if c and c["state"] == "waiting" \
+                    and time.time() - c["at"] < SNAP_ASK_S else None
+            return self.send(200, {"v": v, "snap": ask, "cmd": cmd})
+        if path == "/tv/message":
+            if not self.tv_ok():
+                return self.send(401, {"error": "token"})
+            after = re.search(r"[?&]after=(\d+)", self.path)
+            m = Handler.message
+            if not m or (after and int(after.group(1)) >= m["id"]):
+                return self.send(204)
+            return self.send(200, {"id": m["id"], "text": m["text"], "age": int(time.time() - m["at"])})
+        if path == "/tv/ask":
+            if not self.tv_ok():
+                return self.send(401, {"error": "token"})
+            rid = re.search(r"[?&]id=([A-Za-z0-9-]{8,64})(&|$)", self.path)
+            if not rid:
+                return self.send(400, {"error": "id"})
+            with LOCK:
+                return self.send(200, {"state": self.asks.poll(rid.group(1), time.time())})
+        if path == "/tv/settings":
+            if not self.tv_ok():
+                return self.send(401, {"error": "token"})
+            have = re.search(r"[?&]rev=(\d+)", self.path)
+            with LOCK:
+                doc = self.store.doc
+                doc["tv"]["seen"] = now()
+                # The TV checks in every minute; write "seen" to disk every 10 minutes, not every time.
+                if time.time() - Handler.seen_saved > 600:
+                    self.store.save()
+                    Handler.seen_saved = time.time()
+                if have and int(have.group(1)) >= doc["rev"]:
+                    return self.send(204)
+                return self.send(200, {"rev": doc["rev"], "settings": doc["settings"]})
+        return self.send(404, {"error": "not found"})
+
+    def do_DELETE(self):
+        if self.gate(self.path.split("?")[0]):
+            return
+        if self.path.split("?")[0] != "/tv/ask":
+            return self.send(404, {"error": "not found"})
+        if not self.tv_ok():
+            return self.send(401, {"error": "token"})
+        rid = re.search(r"[?&]id=([A-Za-z0-9-]{8,64})(&|$)", self.path)
+        if rid:
+            with LOCK:
+                self.asks.cancel(rid.group(1))
+        return self.send(204)
+
+    def put_snapshot(self):
+        if not self.tv_ok():
+            return self.send(401, {"error": "token"})
+        sid = re.search(r"[?&]id=(\d+)", self.path)
+        n = int(self.headers.get("Content-Length") or 0)
+        if not sid or n > SNAP_MAX:
+            return self.send(400, {"error": "id, and at most 4 MB"})
+        body = self.rfile.read(n) if n else b""
+        err = re.search(r"[?&]error=([A-Za-z0-9_ .%-]{1,80})", self.path)
+        with LOCK:
+            sn = self.snap_live()
+            if not sn or sn["id"] != int(sid.group(1)):
+                return self.send(409, {"error": "not asked for"})
+            if body[:2] == b"\xff\xd8":
+                sn.update(state="ready", jpeg=body, at=time.time(),
+                          protected=self.headers.get("X-Protected") == "1",
+                          label=short(urllib.parse.unquote(self.headers.get("X-Label", "")), 80))
+            else:
+                sn.update(state="failed", error=urllib.parse.unquote(err.group(1)) if err else "no image")
+            self.activity.add("snap", ok=sn["state"] == "ready")
+        return self.send(200, {"ok": True})
+
+    def do_PUT(self):
+        path = self.path.split("?")[0]
+        if self.gate(path):
+            return
+        if path == "/tv/snapshot":
+            return self.put_snapshot()
+        try:
+            data = self.body()
+            if path in ("/api/remote", "/api/remote/pair"):
+                return self.put_remote(path, data or {})
+            if path == "/api/settings":
+                with LOCK:
+                    base = data.get("rev")
+                    if base is not None and base != self.store.doc["rev"]:
+                        return self.send(409, {"error": "changed elsewhere", "doc": self.store.doc})
+                    rev = self.store.put_settings(data.get("settings"), self.who(),
+                                                  self.activity)
+                self.hub.bump()
+                return self.send(200, {"rev": rev})
+            if path == "/api/command":
+                action, value = data.get("action"), data.get("value")
+                if action not in COMMANDS:
+                    raise ValueError(f"action must be one of {COMMANDS}")
+                if action == "volume" and (not isinstance(value, int) or not 0 <= value <= 100):
+                    raise ValueError("volume is 0 to 100")
+                if action == "input" and (not isinstance(value, str) or not re.match(r"^[a-z0-9_]{1,40}$", value)):
+                    raise ValueError("input is an input key")
+                return self.send(200, {"id": self.queue_command(action, value)})
+            if path == "/tv/command":
+                if not self.tv_ok():
+                    return self.send(401, {"error": "token"})
+                cid = re.search(r"[?&]id=(\d+)", self.path)
+                with LOCK:
+                    c = Handler.command
+                    if not cid or not c or c["id"] != int(cid.group(1)):
+                        return self.send(409, {"error": "not asked for"})
+                    c["state"] = "done" if data.get("ok") else "failed"
+                    c["error"] = short(data.get("error"), 160)
+                return self.send(200, {"ok": True})
+            if path == "/api/snapshot":
+                with LOCK:
+                    sid = int(time.time() * 1000)
+                    Handler.snap = {"id": sid, "state": "waiting", "at": time.time()}
+                self.hub.bump()
+                return self.send(200, {"id": sid})
+            if path == "/api/message":
+                text = " ".join(str(data.get("text", "")).split())
+                if not text or len(text) > MSG_MAX:
+                    raise ValueError(f"a message is 1 to {MSG_MAX} characters")
+                now_s = time.time()
+                with LOCK:
+                    Handler.message = {"id": int(now_s * 1000), "text": text, "at": now_s}
+                    self.activity.add("msg", text=text)
+                self.hub.bump()
+                sys.stderr.write("message sent by %s\n" % (self.who()))
+                return self.send(200, {"ok": True})
+            if path == "/api/ask":
+                rid, answer = data.get("id"), data.get("answer")
+                if not isinstance(rid, str) or answer not in ("allow", "deny"):
+                    raise ValueError("id and answer (allow or deny) are required")
+                with LOCK:
+                    label = self.asks.cur["label"] if self.asks.cur and self.asks.cur["id"] == rid else None
+                    ok = self.asks.answer(rid, answer == "allow", time.time())
+                    if ok:
+                        self.activity.add(answer, label=label)
+                if not ok:
+                    sys.stderr.write("ask %s refused: no longer waiting\n" % answer)
+                    return self.send(409, {"error": "that request is no longer waiting"})
+                sys.stderr.write("ask %s by %s\n" % (answer, self.who()))
+                return self.send(200, {"ok": True})
+            if path == "/tv/ask":
+                if not self.tv_ok():
+                    return self.send(401, {"error": "token"})
+                rid, pkg = data.get("id"), str(data.get("pkg", ""))
+                if not isinstance(rid, str) or not ASK_ID.match(rid) or not PKG.match(pkg):
+                    raise ValueError("id and pkg are required")
+                label = str(data.get("label") or pkg)[:80]
+                with LOCK:
+                    was = self.asks.cur and self.asks.cur["id"] == rid and self.asks.cur["asked"]
+                    ping = self.asks.register(rid, pkg, label, bool(data.get("asked")), time.time())
+                    if data.get("asked") and not was:
+                        self.activity.add("asked", label=label)
+                if ping and self.discord:
+                    ping_discord(self.discord, label, self.page_url)
+                return self.send(200, {"ok": True})
+            if path == "/tv/settings":
+                if not self.tv_ok():
+                    return self.send(401, {"error": "token"})
+                with LOCK:
+                    rev = self.store.put_settings(data.get("settings"), "tv", self.activity)
+                    self.store.doc["tv"]["rev"] = rev
+                    self.store.save()
+                return self.send(200, {"rev": rev})
+            if path == "/tv/status":
+                if not self.tv_ok():
+                    return self.send(401, {"error": "token"})
+                pkg = data.get("pkg")
+                if pkg is not None and not PKG.match(str(pkg)):
+                    raise ValueError("pkg")
+                playing = data.get("playing")
+                st = {"screen": bool(data.get("screen", True)), "pkg": pkg, "label": short(data.get("label"), 80),
+                      "title": short(data.get("title"), 160), "sub": short(data.get("sub"), 160),
+                      "playing": None if playing is None else bool(playing),
+                      "volume": data.get("volume") if isinstance(data.get("volume"), int) else None,
+                      "muted": None if data.get("muted") is None else bool(data.get("muted"))}
+                t = time.time()
+                with LOCK:
+                    old = Handler.status
+                    gone = not old or t - old["seen"] > STALE_S
+                    moved = gone or (old["screen"], old["pkg"]) != (st["screen"], st["pkg"])
+                    st["since"] = t if moved else old["since"]
+                    st["seen"] = t
+                    if old and gone and old["screen"]:
+                        self.activity.add("off", at=old["seen"], quiet=True)   # it stopped reporting back then
+                    if moved:
+                        if st["screen"]:
+                            self.activity.add("app", pkg=pkg, label=st["label"])
+                        else:
+                            self.activity.add("off")
+                    if st["screen"] and st["title"] and (moved or st["title"] != old.get("title")):
+                        self.activity.add("title", label=st["label"], title=st["title"], sub=st["sub"])
+                    Handler.status = st
+                return self.send(200, {"ok": True})
+            if path == "/tv/event":
+                if not self.tv_ok():
+                    return self.send(401, {"error": "token"})
+                kind = data.get("kind")
+                if kind not in EVENT_KINDS:
+                    raise ValueError(f"kind must be one of {EVENT_KINDS}")
+                with LOCK:
+                    self.activity.add(kind, label=short(data.get("label"), 80), minutes=data.get("minutes")
+                                      if isinstance(data.get("minutes"), int) else None)
+                return self.send(200, {"ok": True})
+            if path == "/tv/report":
+                if not self.tv_ok():
+                    return self.send(401, {"error": "token"})
+                apps = [a for a in data.get("apps", []) if isinstance(a, dict) and PKG.match(str(a.get("pkg", "")))]
+                looks = [l for l in data.get("looks", []) if isinstance(l, str) and re.match(r"^[a-z0-9_-]{1,40}$", l)]
+                with LOCK:
+                    tv = self.store.doc["tv"]
+                    tv["apps"] = [{"pkg": a["pkg"], "label": str(a.get("label", a["pkg"]))[:80],
+                                   "always": bool(a.get("always"))} for a in apps[:300]]
+                    tv["looks"] = looks[:50]
+                    tv["inputs"] = [{"key": str(i.get("key"))[:40], "label": str(i.get("label", i.get("key")))[:60]}
+                                    for i in data.get("inputs", []) if isinstance(i, dict)
+                                    and re.match(r"^[a-z0-9_]{1,40}$", str(i.get("key", "")))][:20]
+                    if isinstance(data.get("panels"), list):     # the TV's own panels the launcher can open
+                        tv["panels"] = [p for p in data["panels"] if p in VIA_LAUNCHER.values()]
+                    tv["seen"] = now()
+                    self.store.save()
+                return self.send(200, {"ok": True})
+        except (ValueError, json.JSONDecodeError, AttributeError) as e:
+            return self.send(400, {"error": str(e)})
+        return self.send(404, {"error": "not found"})
+
+
+def start_remote():
+    cert, key = atvremote.ensure_cert(Handler.remote_dir)
+    Handler.remote = atvremote.Remote(Handler.wol_ip, cert, key, log=lambda s: print(s, file=sys.stderr))
+    Handler.remote.start()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8765)))
+    ap.add_argument("--bind", default=os.environ.get("BIND", "0.0.0.0"))
+    ap.add_argument("--data", default=os.environ.get("DATA_DIR", str(HERE / "data")))
+    ap.add_argument("--set-password", action="store_true", help="set the parent password and exit")
+    a = ap.parse_args(argv)
+    data = Path(a.data)
+    data.mkdir(parents=True, exist_ok=True)
+    trust = os.environ.get("TRUST_PROXY_AUTH") == "1"
+    if a.set_password:
+        pw = getpass.getpass("Parent password: ") if sys.stdin.isatty() else sys.stdin.readline().rstrip("\n")
+        if sys.stdin.isatty() and getpass.getpass("Again: ") != pw:
+            sys.exit("The two didn't match; nothing changed.")
+        try:
+            Auth(data).set_password(pw)
+        except ValueError as e:
+            sys.exit(f"Not set: {e}")
+        print("Parent password set; every session was logged out.")
+        return
+    Handler.auth = Auth(data, trust)
+    if trust:
+        print("TRUST_PROXY_AUTH=1: no login of its own; the proxy in front must authenticate every page request",
+              file=sys.stderr)
+    elif not Handler.auth.has_password():
+        print("no parent password: the page refuses everyone until --set-password", file=sys.stderr)
+    token = None
+    if os.environ.get("TV_TOKEN_FILE") and Path(os.environ["TV_TOKEN_FILE"]).exists():
+        token = Path(os.environ["TV_TOKEN_FILE"]).read_text().strip()
+    token = token or os.environ.get("TV_TOKEN")
+    if not token and (data / "tv_token").exists():
+        token = (data / "tv_token").read_text().strip()
+    Handler.store = Store(data / "state.json")
+    Handler.asks = Asks()
+    Handler.hub = Hub()
+    Handler.wol_mac = os.environ.get("TV_MAC") or None
+    Handler.wol_ip = os.environ.get("TV_IP") or None
+    Handler.activity = Activity(data / "activity.json")
+    Handler.remote_dir = data / "remote"
+    if Handler.wol_ip and (Handler.remote_dir / "paired").exists():
+        start_remote()
+    hook = os.environ.get("DISCORD_WEBHOOK_FILE")
+    if hook and Path(hook).exists() and Path(hook).read_text().strip():
+        Handler.discord = Path(hook).read_text().strip()
+    Handler.page_url = os.environ.get("PAGE_URL", "the TV page")
+    print("Discord pings " + ("on" if Handler.discord else "off (no webhook)"), file=sys.stderr)
+    Handler.token_sha = hashlib.sha256(token.encode()).hexdigest() if token else None
+    if not token:
+        print("no TV token: /tv/ refuses every call", file=sys.stderr)
+    print(f"listening on {a.bind}:{a.port}, data in {data}", file=sys.stderr)
+    ThreadingHTTPServer((a.bind, a.port), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()

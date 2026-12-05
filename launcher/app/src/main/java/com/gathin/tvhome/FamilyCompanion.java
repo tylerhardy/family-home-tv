@@ -1,0 +1,514 @@
+package com.gathin.tvhome;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * family: the TV half of the companion web app (family/companion/). The TV pulls its settings from the server; nothing
+ * on the TV listens for connections. Each sync either pushes a change the parent made on the TV, or pulls the
+ * server's document when its revision is newer than the one last applied. Last write wins.
+ *
+ * The address and token arrive once as companion.json in the app's external files dir (adb writes it, see
+ * family/tools/companion-pair.sh); they move into private preferences and the file is deleted.
+ */
+final class FamilyCompanion {
+    private static final String TAG = "FamilyCompanion";
+    private static final String PREFS = "family", URL_KEY = "companion_url", TOKEN = "companion_token",
+            REV = "companion_rev", DIRTY = "companion_dirty", REPORTED = "companion_reported2",
+            MESSAGE = "companion_message";
+    private static final long REPORT_MS = 60 * 60_000L;
+    private static final ExecutorService WORKER = Executors.newSingleThreadExecutor();
+    /** Set while a pulled document is being applied, so those writes aren't pushed straight back. */
+    private static volatile boolean applying;
+
+    /** Told when a pulled document changed the rules (the gatekeeper, Home's padlocks, an open PIN screen), and
+     *  handed messages from the page (the gatekeeper shows them). Called on the sync thread. */
+    interface Listener {
+        void onRulesChanged();
+
+        default void onMessage(String text) {}
+
+        /** The page asked for a screenshot; the gatekeeper takes it and calls {@link #snapshot}. */
+        default void onSnapshot(long id) {}
+
+        /** A command from the page (home, off, on, volume, mute, unmute, input); answer with commandDone. */
+        default void onCommand(long id, String action, String value) {}
+    }
+
+    private static final java.util.List<Listener> LISTENERS = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    static void addListener(Listener l) {
+        if (!LISTENERS.contains(l)) LISTENERS.add(l);
+    }
+
+    static void removeListener(Listener l) {
+        LISTENERS.remove(l);
+    }
+
+    private FamilyCompanion() {}
+
+    /** A setting changed on the TV: push it now. */
+    static void localChange(Context ctx) {
+        if (applying) return;
+        prefs(ctx).edit().putBoolean(DIRTY, true).apply();
+        sync(ctx);
+    }
+
+    // The open request -----------------------------------------------------------------------------------------
+
+    /** Holds GET /tv/wait open; the server answers the moment the page changes something, so a change on the
+     *  phone reaches the TV in about a second rather than at the next timer sync. */
+    private static Thread waiter;
+
+    static synchronized void startWaiting(Context ctx) {
+        if (waiter != null) return;
+        Context app = ctx.getApplicationContext();
+        waiter = new Thread(() -> waitLoop(app), "companion-wait");
+        waiter.setDaemon(true);
+        waiter.start();
+    }
+
+    static synchronized void stopWaiting() {
+        if (waiter != null) waiter.interrupt();
+        waiter = null;
+    }
+
+    private static void waitLoop(Context ctx) {
+        long v = -1, lastSnap = 0, lastCmd = 0;
+        Thread me = Thread.currentThread();
+        while (!me.isInterrupted()) {
+            try {
+                SharedPreferences p = prefs(ctx);
+                String base = p.getString(URL_KEY, null), token = p.getString(TOKEN, null);
+                if (base == null || token == null) {
+                    Thread.sleep(60_000);   // not paired yet; the timer's sync reads the pairing file
+                    continue;
+                }
+                Reply r = call(base + "/tv/wait?v=" + v, "GET", token, null, 60_000);
+                if (r.code != 200) {
+                    Thread.sleep(15_000);
+                    continue;
+                }
+                JSONObject j = new JSONObject(r.body);
+                long now = j.getLong("v"), snap = j.optLong("snap", 0);
+                if (now != v) {
+                    v = now;
+                    sync(ctx);
+                }
+                JSONObject cmd = j.optJSONObject("cmd");
+                if (cmd != null && cmd.optLong("id") != lastCmd) {
+                    lastCmd = cmd.optLong("id");
+                    String value = cmd.isNull("value") ? null : String.valueOf(cmd.get("value"));
+                    for (Listener l : LISTENERS) l.onCommand(lastCmd, cmd.optString("action"), value);
+                }
+                if (snap != 0 && snap != lastSnap) {
+                    lastSnap = snap;
+                    for (Listener l : LISTENERS) l.onSnapshot(snap);
+                }
+            } catch (InterruptedException e) {
+                return;
+            } catch (Exception e) {
+                Log.w(TAG, "wait: " + e);
+                try {
+                    Thread.sleep(10_000);
+                } catch (InterruptedException ie) {
+                    return;
+                }
+            }
+        }
+    }
+
+    // Status, events, snapshots --------------------------------------------------------------------------------
+
+    /** What is on screen now (the gatekeeper sends it when it changes, and once a minute). */
+    static void status(Context ctx, JSONObject status) {
+        send(ctx, "/tv/status", status);
+    }
+
+    /** The outcome of a page command, for the page's toast. */
+    static void commandDone(Context ctx, long id, boolean ok, String error) {
+        try {
+            JSONObject j = new JSONObject().put("ok", ok);
+            if (error != null) j.put("error", error);
+            send(ctx, "/tv/command?id=" + id, j);
+        } catch (Exception e) {
+            Log.w(TAG, "command: " + e);
+        }
+    }
+
+    /** Something the activity log should show: "unlock", "lockout" or "parent". */
+    static void event(Context ctx, String kind, String label, Integer minutes) {
+        try {
+            JSONObject j = new JSONObject().put("kind", kind).put("label", label);
+            if (minutes != null) j.put("minutes", (int) minutes);
+            send(ctx, "/tv/event", j);
+        } catch (Exception e) {
+            Log.w(TAG, "event: " + e);
+        }
+    }
+
+    private static void send(Context ctx, String path, JSONObject body) {
+        Context app = ctx.getApplicationContext();
+        WORKER.execute(() -> {
+            try {
+                SharedPreferences p = prefs(app);
+                String base = p.getString(URL_KEY, null), token = p.getString(TOKEN, null);
+                if (base != null && token != null) call(base + path, "PUT", token, body);
+            } catch (Exception e) {
+                Log.w(TAG, path + ": " + e);
+            }
+        });
+    }
+
+    /** Uploads a screenshot (a JPEG) for the page's request id, or the reason there is none. Off the main thread. */
+    static void snapshot(Context ctx, long id, byte[] jpeg, boolean dark, String label, String error) {
+        Context app = ctx.getApplicationContext();
+        WORKER.execute(() -> {
+            try {
+                SharedPreferences p = prefs(app);
+                String base = p.getString(URL_KEY, null), token = p.getString(TOKEN, null);
+                if (base == null || token == null) return;
+                String url = base + "/tv/snapshot?id=" + id
+                        + (error == null ? "" : "&error=" + java.net.URLEncoder.encode(error, "UTF-8"));
+                HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                try {
+                    c.setConnectTimeout(10_000);
+                    c.setReadTimeout(20_000);
+                    c.setRequestMethod("PUT");
+                    c.setRequestProperty("Authorization", "Bearer " + token);
+                    c.setRequestProperty("Content-Type", "image/jpeg");
+                    c.setRequestProperty("X-Protected", dark ? "1" : "0");
+                    if (label != null) c.setRequestProperty("X-Label", java.net.URLEncoder.encode(label, "UTF-8"));
+                    byte[] body = jpeg == null ? new byte[0] : jpeg;
+                    c.setDoOutput(true);
+                    c.setFixedLengthStreamingMode(body.length);
+                    try (OutputStream out = c.getOutputStream()) {
+                        out.write(body);
+                    }
+                    int code = c.getResponseCode();
+                    Log.i(TAG, "snapshot " + id + " uploaded: " + code + (error == null ? "" : " (" + error + ")"));
+                } finally {
+                    c.disconnect();
+                }
+            } catch (Exception e) {
+                Log.w(TAG, "snapshot upload: " + e);
+            }
+        });
+    }
+
+    /** One sync, off the main thread. Called from the gatekeeper's timer. */
+    static void sync(Context ctx) {
+        Context app = ctx.getApplicationContext();
+        WORKER.execute(() -> {
+            try {
+                syncNow(app);
+            } catch (Exception e) {
+                Log.w(TAG, "sync failed: " + e);
+            }
+        });
+    }
+
+    private static void syncNow(Context ctx) throws Exception {
+        importPairing(ctx);
+        SharedPreferences p = prefs(ctx);
+        String base = p.getString(URL_KEY, null), token = p.getString(TOKEN, null);
+        if (base == null || token == null) return;
+        long now = System.currentTimeMillis();
+        if (now - p.getLong(REPORTED, 0) > REPORT_MS) {
+            if (call(base + "/tv/report", "PUT", token, report(ctx)).code == 200) {
+                p.edit().putLong(REPORTED, now).apply();
+            }
+        }
+        if (p.getBoolean(DIRTY, false)) {
+            JSONObject body = new JSONObject().put("settings", local(ctx));
+            Reply r = call(base + "/tv/settings", "PUT", token, body);
+            if (r.code == 200) {
+                p.edit().putLong(REV, new JSONObject(r.body).getLong("rev")).putBoolean(DIRTY, false).apply();
+                Log.i(TAG, "pushed the TV's settings");
+            }
+            return;
+        }
+        Reply r = call(base + "/tv/settings?rev=" + p.getLong(REV, -1), "GET", token, null);
+        if (r.code == 200) {
+            JSONObject doc = new JSONObject(r.body);
+            apply(ctx, doc.getJSONObject("settings"));
+            p.edit().putLong(REV, doc.getLong("rev")).apply();
+            Log.i(TAG, "applied revision " + doc.getLong("rev"));
+            for (Listener l : LISTENERS) l.onRulesChanged();
+        }
+        pullMessage(ctx, base, token);
+    }
+
+    /** A message typed on the page ("Dinner in 5 minutes"), shown once over whatever is on screen. */
+    private static void pullMessage(Context ctx, String base, String token) throws Exception {
+        SharedPreferences p = prefs(ctx);
+        Reply r = call(base + "/tv/message?after=" + p.getLong(MESSAGE, 0), "GET", token, null);
+        if (r.code != 200) return;
+        JSONObject m = new JSONObject(r.body);
+        p.edit().putLong(MESSAGE, m.getLong("id")).apply();
+        // A message older than five minutes (the TV was off) would only confuse; it is marked read, not shown.
+        if (m.optLong("age", 0) > 300) return;
+        String text = m.getString("text");
+        for (Listener l : LISTENERS) l.onMessage(text);
+    }
+
+    /** True once the TV has the server's address and token. */
+    static boolean paired(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        return p.getString(URL_KEY, null) != null && p.getString(TOKEN, null) != null;
+    }
+
+    /** A PIN screen is open (asked false), or the child pressed Ask a parent (asked true, which pings the parent).
+     *  Blocking: call it off the main thread. The HTTP code, or -1. */
+    static int ask(Context ctx, String id, String pkg, String label, boolean asked) {
+        SharedPreferences p = prefs(ctx);
+        try {
+            return call(p.getString(URL_KEY, "") + "/tv/ask", "PUT", p.getString(TOKEN, ""),
+                    new JSONObject().put("id", id).put("pkg", pkg).put("label", label).put("asked", asked)).code;
+        } catch (Exception e) {
+            Log.w(TAG, "ask failed: " + e);
+            return -1;
+        }
+    }
+
+    /** The PIN screen closed: the page stops offering Allow. Blocking. */
+    static void cancelAsk(Context ctx, String id) {
+        SharedPreferences p = prefs(ctx);
+        try {
+            call(p.getString(URL_KEY, "") + "/tv/ask?id=" + id, "DELETE", p.getString(TOKEN, ""), null);
+        } catch (Exception e) {
+            Log.w(TAG, "cancel failed: " + e);
+        }
+    }
+
+    /** pending, allowed, denied, used or expired; null if the server can't be reached. Blocking. */
+    static String askState(Context ctx, String id) {
+        SharedPreferences p = prefs(ctx);
+        try {
+            Reply r = call(p.getString(URL_KEY, "") + "/tv/ask?id=" + id, "GET", p.getString(TOKEN, ""), null);
+            return r.code == 200 ? new JSONObject(r.body).getString("state") : null;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** companion.json from adb: {"url": "https://...", "token": "..."}; read once, then deleted. */
+    private static void importPairing(Context ctx) {
+        File dir = Config.dir(ctx);
+        File f = dir == null ? null : new File(dir, "companion.json");
+        if (f == null || !f.isFile()) return;
+        try (InputStream in = new FileInputStream(f)) {
+            JSONObject j = new JSONObject(new String(readAll(in), StandardCharsets.UTF_8));
+            String url = j.getString("url").replaceAll("/+$", ""), token = j.getString("token");
+            if (!url.startsWith("https://") && !url.startsWith("http://")) throw new IllegalArgumentException("url");
+            // A new pairing starts from the TV's settings: the next sync pushes them, so a blank or stale server
+            // document never overwrites what the parent set on the TV, and the page shows the real locks.
+            prefs(ctx).edit().putString(URL_KEY, url).putString(TOKEN, token).putLong(REV, -1)
+                    .putBoolean(DIRTY, true).putLong(REPORTED, 0).putLong(MESSAGE, 0).apply();
+            Log.i(TAG, "paired with " + url);
+        } catch (Exception e) {
+            Log.w(TAG, "companion.json unreadable: " + e);
+        }
+        if (!f.delete()) Log.w(TAG, "can't delete companion.json");
+    }
+
+    /** The TV's settings as the server's document. */
+    static JSONObject local(Context ctx) throws Exception {
+        FamilyStore store = new FamilyStore(ctx);
+        JSONObject s = new JSONObject();
+        s.put("window_on", store.windowOn());
+        LocalDate skip = store.windowSkip();
+        s.put("window_skip", skip == null ? JSONObject.NULL : skip.toString());
+        s.put("window_start", store.windowStart().toString());
+        s.put("window_end", store.windowEnd().toString());
+        s.put("relock_minutes", store.relockMinutes());
+        JSONObject access = new JSONObject();
+        Set<String> always = store.alwaysOpen();
+        for (String pkg : leanbackPackages(ctx)) {
+            if (!always.contains(pkg)) access.put(pkg, ACCESS[store.access(pkg)]);
+        }
+        s.put("access", access);
+        String look = FamilyLooks.current(ctx);
+        s.put("look", look == null ? JSONObject.NULL : look);
+        long bonus = store.bonusUntil();
+        s.put("bonus_until", bonus > System.currentTimeMillis()
+                ? java.time.Instant.ofEpochMilli(bonus).toString() : JSONObject.NULL);
+        s.put("locked", store.lockedNow());
+        s.put("volume_max", store.volumeMax() > 0 ? store.volumeMax() : JSONObject.NULL);
+        long sleep = store.sleepAt();
+        s.put("sleep_at", sleep > System.currentTimeMillis()
+                ? java.time.Instant.ofEpochMilli(sleep).toString() : JSONObject.NULL);
+        return s;
+    }
+
+    private static final String[] ACCESS = {"pin", "free", "open"};
+
+    /** Applies the server's document. A field it leaves out keeps the TV's value. */
+    static void apply(Context ctx, JSONObject s) throws Exception {
+        FamilyStore store = new FamilyStore(ctx);
+        applying = true;
+        try {
+            if (s.has("window_on")) store.setWindowOn(s.getBoolean("window_on"));
+            if (s.has("window_skip")) {
+                store.setWindowSkip(s.isNull("window_skip") ? null : LocalDate.parse(s.getString("window_skip")));
+            }
+            if (s.has("window_start") && s.has("window_end")) {
+                store.setWindow(LocalTime.parse(s.getString("window_start")), LocalTime.parse(s.getString("window_end")));
+            }
+            if (s.has("relock_minutes")) store.setRelockMinutes(s.getInt("relock_minutes"));
+            JSONObject access = s.optJSONObject("access");
+            if (access != null) {
+                Set<String> always = store.alwaysOpen();
+                for (Iterator<String> it = access.keys(); it.hasNext(); ) {
+                    String pkg = it.next();
+                    int a = indexOf(access.getString(pkg));
+                    if (a >= 0 && !always.contains(pkg) && store.access(pkg) != a) store.setAccess(pkg, a);
+                }
+            }
+            if (s.has("bonus_until")) {
+                long bonus = s.isNull("bonus_until") ? 0
+                        : java.time.Instant.parse(s.getString("bonus_until")).toEpochMilli();
+                if (bonus != store.bonusUntil()) store.setBonusUntil(bonus);
+            }
+            if (s.has("locked") && s.getBoolean("locked") != store.lockedNow()) store.setLockedNow(s.getBoolean("locked"));
+            if (s.has("volume_max")) {
+                int vm = s.isNull("volume_max") ? 0 : s.getInt("volume_max");
+                if (vm != store.volumeMax()) store.setVolumeMax(vm);
+            }
+            if (s.has("sleep_at")) {
+                long at = s.isNull("sleep_at") ? 0 : java.time.Instant.parse(s.getString("sleep_at")).toEpochMilli();
+                if (at != store.sleepAt()) store.setSleepAt(at);
+            }
+            String look = s.isNull("look") ? null : s.optString("look", null);
+            if (look != null && !look.equals(FamilyLooks.current(ctx)) && FamilyLooks.names(ctx).contains(look)) {
+                FamilyLooks.apply(ctx, look);
+            }
+        } finally {
+            applying = false;
+        }
+    }
+
+    private static int indexOf(String access) {
+        for (int i = 0; i < ACCESS.length; i++) if (ACCESS[i].equals(access)) return i;
+        return -1;
+    }
+
+    /** What the page needs to list: the apps by name, which never need the PIN, and the built-in themes. */
+    private static JSONObject report(Context ctx) throws Exception {
+        PackageManager pm = ctx.getPackageManager();
+        Set<String> always = new FamilyStore(ctx).alwaysOpen();
+        JSONArray apps = new JSONArray();
+        Set<String> seen = new HashSet<>();
+        for (ResolveInfo ri : pm.queryIntentActivities(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER), 0)) {
+            String pkg = ri.activityInfo.packageName;
+            if (pkg.equals(ctx.getPackageName()) || !seen.add(pkg)) continue;
+            apps.put(new JSONObject().put("pkg", pkg).put("label", String.valueOf(ri.loadLabel(pm)))
+                    .put("always", always.contains(pkg)));
+        }
+        JSONArray inputs = new JSONArray();
+        inputs.put(new JSONObject().put("key", "live").put("label", "Live TV (antenna)"));
+        for (String key : new FamilyStore(ctx).inputs().keySet()) {
+            inputs.put(new JSONObject().put("key", key).put("label", FamilyTileActivity.label(ctx, key)));
+        }
+        // The TV's own panels the remote's Menu and Input keys open, where the set has them (TCL); the server
+        // sends the plain key otherwise.
+        JSONArray panels = new JSONArray();
+        if (hasService(pm, FamilyGuardService.menuPanel())) panels.put("menu");
+        if (hasService(pm, FamilyGuardService.inputPanel())) panels.put("sources");
+        return new JSONObject().put("apps", apps).put("looks", new JSONArray(FamilyLooks.names(ctx)))
+                .put("inputs", inputs).put("panels", panels);
+    }
+
+    private static boolean hasService(PackageManager pm, Intent i) {
+        return pm.resolveService(i, 0) != null;
+    }
+
+    private static Set<String> leanbackPackages(Context ctx) {
+        Set<String> out = new HashSet<>();
+        for (ResolveInfo ri : ctx.getPackageManager().queryIntentActivities(
+                new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER), 0)) {
+            if (!ri.activityInfo.packageName.equals(ctx.getPackageName())) out.add(ri.activityInfo.packageName);
+        }
+        return out;
+    }
+
+    private static final class Reply {
+        final int code;
+        final String body;
+
+        Reply(int code, String body) {
+            this.code = code;
+            this.body = body;
+        }
+    }
+
+    private static Reply call(String url, String method, String token, JSONObject body) throws Exception {
+        return call(url, method, token, body, 10_000);
+    }
+
+    private static Reply call(String url, String method, String token, JSONObject body, int readMs)
+            throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        try {
+            c.setConnectTimeout(10_000);
+            c.setReadTimeout(readMs);
+            c.setRequestMethod(method);
+            c.setRequestProperty("Authorization", "Bearer " + token);
+            if (body != null) {
+                byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json");
+                try (OutputStream out = c.getOutputStream()) {
+                    out.write(bytes);
+                }
+            }
+            int code = c.getResponseCode();
+            String text = "";
+            if (code == 200) {
+                try (InputStream in = c.getInputStream()) {
+                    text = new String(readAll(in), StandardCharsets.UTF_8);
+                }
+            } else if (code != 204) {
+                Log.w(TAG, method + " " + url.replaceAll("\\?.*", "") + " answered " + code);
+            }
+            return new Reply(code, text);
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static SharedPreferences prefs(Context ctx) {
+        return ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+    }
+
+    private static byte[] readAll(InputStream in) throws java.io.IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[16 * 1024];
+        for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+        return out.toByteArray();
+    }
+}

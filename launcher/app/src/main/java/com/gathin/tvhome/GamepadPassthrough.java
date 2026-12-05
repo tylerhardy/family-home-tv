@@ -27,7 +27,7 @@ import android.view.InputDevice;
  * Started only with key_filter on too: with it off the services never filter, and this must not turn filtering back on.
  */
 final class GamepadPassthrough extends BroadcastReceiver implements InputManager.InputDeviceListener, Runnable {
-    static final long PAUSE_MS = 4000;
+    static final long PAUSE_MS = 1000;   // family: 1 s on the 85QM7K (owner, 2026-12-02); upstream 4000
 
     private final AccessibilityService service;
     private final InputManager input;

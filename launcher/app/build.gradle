@@ -36,6 +36,16 @@ android {
         }
     }
 
+    // family: the household's own values (the apps that are free or always open, the input tiles and their ports, the
+    // free-time hours) are one resource file. -PfamilyHousehold=<folder under the repo root holding res/values/family.xml>
+    // builds with that file; without it the build takes the neutral defaults in src/familyDefaults.
+    def household = providers.gradleProperty('familyHousehold').getOrNull()
+    sourceSets {
+        main {
+            res.srcDirs = ['src/main/res', household ? new File(rootDir, '../' + household) : 'src/familyDefaults/res']
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17

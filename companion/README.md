@@ -1,0 +1,54 @@
+# Companion: the parent page
+
+A small web server and phone page for the family launcher. Parents change the TV's rules from a phone, see what is
+on, answer "Ask a parent", send a message to the screen, and use a full remote. The TV keeps working when the server
+is down: its own Parent area does everything the page does except the remote.
+
+Python standard library only, plus the `openssl` command. `python:3-slim` runs it as is.
+
+## Run it
+
+```sh
+python3 server.py --data ./data --set-password     # the parent password, 8 characters or more
+TV_TOKEN_FILE=./tv_token TV_IP=192.168.1.50 python3 server.py --data ./data --port 8765
+```
+
+Then pair the TV with the server: `family/tools/companion-pair.sh <server url> <token file>` hands the launcher the
+address and the token. Open the page, log in, and pair the remote from the Remote tab (the TV shows a code).
+
+| Setting | What it does |
+|---|---|
+| `TV_TOKEN_FILE` or `TV_TOKEN` | The secret the TV sends on `/tv/`. Make one with `openssl rand -hex 32`. Without it, `/tv/` refuses everything. |
+| `TV_IP` | The TV's address, for the remote and for turning it on. |
+| `TV_MAC` | Optional: also sends Wake-on-LAN to turn on a TV in deep standby. |
+| `TRUST_PROXY_AUTH=1` | No login of its own; see below. |
+| `COOKIE_SECURE=1` | Marks the session cookie Secure. Set automatically behind a proxy that sends `X-Forwarded-Proto: https`. |
+| `DISCORD_WEBHOOK_FILE`, `PAGE_URL` | Optional: "Ask a parent" also posts to a Discord channel, with a link to the page. |
+| `PORT`, `BIND`, `DATA_DIR` | Where it listens and keeps its files. |
+
+## Security model
+
+Two kinds of caller, told apart by path:
+
+- **The page and `/api/`**, for parents. The server asks for the parent password, stored as a scrypt hash, and keeps
+  a session cookie (HttpOnly, SameSite=Lax) for 30 days. Wrong passwords lock the login for a growing time. A
+  request from another site is refused. Until a password is set the page lets nobody in. Setting a new password logs
+  out every phone.
+- **`/tv/`**, for the launcher, with a bearer token. Only its SHA-256 is kept in memory. The app icons under
+  `/tv/icons/` are public, so a phone can fetch them for its home screen.
+
+Put it behind HTTPS before using it away from home. The password and the cookie cross the network on every request.
+
+**`TRUST_PROXY_AUTH=1`** turns the login off for a server that sits behind forward authentication, such as Authelia
+or oauth2-proxy. The proxy must then authenticate every request to `/` and `/api/`, and let `/tv/` through to the
+server, which checks the token itself. The server takes the parent's name for the activity log from the
+`Remote-User` header. Never set it on a server anyone can reach directly: every page request would be trusted.
+
+## Files
+
+- `server.py`: the server. Its docstring describes every route.
+- `index.html`: the page.
+- `atvremote.py`: the Android TV Remote protocol v2, the one the Google TV phone app uses. Message layouts follow
+  the [androidtvremote2](https://github.com/tronikos/androidtvremote2) project.
+- `icons/`: the home-screen icon and manifest.
+- `test_server.py`: `python3 -m unittest test_server`.

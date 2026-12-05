@@ -1,0 +1,698 @@
+package com.gathin.tvhome;
+
+import android.accessibilityservice.AccessibilityService;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.database.ContentObserver;
+import android.graphics.Color;
+import android.graphics.PixelFormat;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.util.Log;
+import android.view.Gravity;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityEvent;
+import android.widget.TextView;
+
+import java.time.ZonedDateTime;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * family: the gatekeeper. Home's tiles ask for the PIN, but an app can also come forward from a remote button,
+ * voice, Recents, a cast or a deep link. This service watches which app is in front and covers a locked one with
+ * the PIN pad, wherever it came from. It also ends an unlock when its visit ends, warns before the free window
+ * closes and covers the free apps when it does, and relocks after a long standby.
+ *
+ * It is an AccessibilityService because that is the one way a third-party app on Android TV is told which window
+ * is in front. It reads package and class names only, never window content.
+ */
+public class FamilyGuardService extends AccessibilityService {
+    private static final String TAG = "FamilyGuard";
+    private static final long TICK_MS = 15_000;
+    /** TCL's current-source setting: the hardware device id of the input on screen (HDMI 15-18, tuner 2). */
+    static final String TCL_INPUT_SETTING = "tcl_sys_tv_input_current_device_id";
+    /** Our own screens that change how the launcher behaves: the parent PIN opens them. */
+    private static final Set<String> PARENT_SCREENS = new HashSet<>(Arrays.asList(
+            LauncherSettingsActivity.class.getName(), HomeSettingsActivity.class.getName()));
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private String frontPkg, frontClass;
+    /** The package whose visit is under way: an unlock ends when another app takes the front. */
+    private String visitPkg;
+    private String warnedKey;
+    private TextView warning;
+    private final Runnable hideTask = this::hideWarning;
+    private boolean inputUnreadableLogged;
+    /** TCL Channel's player showed during this TV app visit: input 21 is its streams, not a cast or no input. */
+    private boolean channelSeen;
+    /** A visit that starts this soon after a PIN entry inherits the unlock: an app handing over to its next screen. */
+    private static final long HANDOFF_MS = 5_000;
+    /** Packages that are parts of the TV app's one player: one visit, one unlock. */
+    private static final Set<String> TV_PARTS = new HashSet<>(Arrays.asList(
+            "com.tcl.channelplus", "com.tcl.tvinput"));
+    static final String TCL_CHANNEL = "com.tcl.channelplus";
+    static final String TV_SETTINGS = "com.android.tv.settings";
+    /** TCL screens that Settings opens (System update is com.tcl.ttvs, "TCSCore"): one visit with Settings. */
+    private static final Set<String> SETTINGS_PARTS = new HashSet<>(Arrays.asList(
+            "com.tcl.ttvs", "com.tcl.UpdatePeripheral", "com.tcl.onlinesupport", "com.tcl.hearaid",
+            "com.tcl.autopair", "com.tcl.useragreement", "com.tcl.factory.view", "com.mediatek.network"));
+    static final String GOOGLE_TV_HOME = "com.google.android.apps.tv.launcherx";
+
+    private final Runnable tick = new Runnable() {
+        @Override
+        public void run() {
+            check("tick");
+            // The open request (FamilyCompanion.startWaiting) brings the page's changes at once; this is the net
+            // under it, once a minute, and the status report's heartbeat.
+            if (++ticks % 4 == 0) FamilyCompanion.sync(FamilyGuardService.this);
+            reportStatus();
+            holdVolume();
+            checkSleep();
+            handler.postDelayed(this, TICK_MS);
+        }
+    };
+
+    private int ticks;
+
+    private final BroadcastReceiver screen = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            statusSoon(500);
+            if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
+                FamilyGate.screenOff();
+                FamilyParentActivity.closeSession();
+            } else {
+                FamilyGate.screenOn(c);
+                check("screen on");
+            }
+        }
+    };
+
+    private ContentObserver inputObserver;
+
+    private final FamilyCompanion.Listener companion = new FamilyCompanion.Listener() {
+        @Override
+        public void onRulesChanged() {
+            handler.post(() -> check("companion"));
+        }
+
+        @Override
+        public void onMessage(String text) {
+            handler.post(() -> showMessage(text));
+        }
+
+        @Override
+        public void onSnapshot(long id) {
+            handler.post(() -> snapshot(id));
+        }
+
+        @Override
+        public void onCommand(long id, String action, String value) {
+            handler.post(() -> runCommand(id, action, value));
+        }
+    };
+
+    // Companion page: commands, the volume limit, the sleep timer -----------------------------------------------
+
+    private android.media.AudioManager audio() {
+        return (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+    }
+
+    private boolean screenOn() {
+        return ((android.os.PowerManager) getSystemService(POWER_SERVICE)).isInteractive();
+    }
+
+    /** A page command. Parent-initiated, so an input opens without the PIN. Answers the page with the outcome. */
+    private void runCommand(long id, String action, String value) {
+        Log.i(TAG, "command " + action + (value == null ? "" : " " + value));
+        android.media.AudioManager am = audio();
+        int ui = android.media.AudioManager.FLAG_SHOW_UI;
+        try {
+            switch (action) {
+                case "home":
+                    performGlobalAction(GLOBAL_ACTION_HOME);
+                    done(id, true, null);
+                    break;
+                case "off":
+                    turnOff();
+                    handler.postDelayed(() -> done(id, !screenOn(), screenOn() ? "The TV stayed on" : null), 3000);
+                    return;
+                case "on":
+                    if (screenOn()) {
+                        done(id, true, "The TV was already on");
+                        return;
+                    }
+                    wake();
+                    handler.postDelayed(() -> done(id, screenOn(), screenOn() ? null : "The TV didn't wake"), 2500);
+                    return;
+                case "volume": {
+                    int want = Integer.parseInt(value), cap = new FamilyStore(this).volumeMax();
+                    int v = cap > 0 ? Math.min(want, cap) : want;
+                    if (am.isStreamMute(android.media.AudioManager.STREAM_MUSIC)) {
+                        am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
+                                android.media.AudioManager.ADJUST_UNMUTE, 0);
+                    }
+                    am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, v, ui);
+                    done(id, true, v < want ? "Held to the limit, " + cap : null);
+                    break;
+                }
+                case "mute":
+                case "unmute":
+                    am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, "mute".equals(action)
+                            ? android.media.AudioManager.ADJUST_MUTE : android.media.AudioManager.ADJUST_UNMUTE, ui);
+                    done(id, true, null);
+                    break;
+                case "input":
+                    done(id, openInput(value), null);
+                    break;
+                case "menu":       // the remote's Menu key: TCL's quick settings panel (the system does this for the key)
+                    FamilyGate.grant(TV_SETTINGS);
+                    startTclService(menuPanel());
+                    done(id, true, null);
+                    break;
+                case "sources":    // the remote's Input key: TCL's quick panel, opened on its input list
+                    startTclService(inputPanel());
+                    done(id, true, null);
+                    break;
+                default:
+                    done(id, false, "Unknown command");
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "command " + action + ": " + e);
+            done(id, false, "The TV couldn't do that");
+        }
+        statusSoon(1500);
+    }
+
+    /** TCL's quick settings panel, which the remote's Menu key opens. */
+    static Intent menuPanel() {
+        return new Intent("com.tcl.settings.SHOW_WINDOW").setComponent(new android.content.ComponentName(
+                TV_SETTINGS, "com.tcl.settings.ShowWindowService")).putExtra("Type", "quicksettings");
+    }
+
+    /** TCL's quick panel opened on its input list, which the remote's Input key opens. */
+    static Intent inputPanel() {
+        return new Intent("com.tcl.quickpanel.show.window").setComponent(new android.content.ComponentName(
+                "com.tcl.suspension", "com.tcl.suspension.DismissService")).putExtra("openInput", true);
+    }
+
+    /** TCL's panels are services of system apps; an app in the background can only start them in the foreground. */
+    private void startTclService(Intent i) {
+        if (!screenOn()) wake();
+        try {
+            if (startService(i) == null) throw new IllegalStateException("not found: " + i.getComponent());
+        } catch (IllegalStateException e) {
+            if (android.os.Build.VERSION.SDK_INT < 26 || e.getMessage() != null && e.getMessage().startsWith("not found")) throw e;
+            startForegroundService(i);
+        }
+    }
+
+    private void done(long id, boolean ok, String error) {
+        FamilyCompanion.commandDone(this, id, ok, error);
+        statusSoon(1000);
+    }
+
+    /** Live TV (the antenna) or one of the input tiles' inputs, without the PIN: a parent chose it. */
+    private boolean openInput(String key) {
+        Intent i;
+        if ("live".equals(key)) {
+            i = getPackageManager().getLeanbackLaunchIntentForPackage(FamilyTileActivity.TV_APP);
+            if (i == null) i = getPackageManager().getLaunchIntentForPackage(FamilyTileActivity.TV_APP);
+            if (i == null) return false;
+            FamilyGate.grant(FamilyTileActivity.TV_APP);
+        } else {
+            String suffix = new FamilyStore(this).inputs().get(key);
+            String inputId = suffix == null ? null : FamilyTileActivity.findInput(this, suffix);
+            if (inputId == null) return false;
+            i = FamilyTileActivity.inputIntent(inputId);
+            FamilyGate.grant(FamilyTileActivity.TV_APP_INPUT);
+        }
+        if (!screenOn()) wake();
+        startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        return true;
+    }
+
+    /** Standby, as the remote's power button would: the accessibility service's lock-screen action. */
+    private void turnOff() {
+        if (android.os.Build.VERSION.SDK_INT >= 28) performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void wake() {
+        android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
+        android.os.PowerManager.WakeLock wl = pm.newWakeLock(android.os.PowerManager.FULL_WAKE_LOCK
+                | android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "family:wake");
+        wl.acquire(3000);
+    }
+
+    /** Pulls the volume back to the limit (the remote, or an app, raised it). */
+    private void holdVolume() {
+        int cap = new FamilyStore(this).volumeMax();
+        if (cap <= 0) return;
+        android.media.AudioManager am = audio();
+        if (am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC) > cap) {
+            am.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, cap, android.media.AudioManager.FLAG_SHOW_UI);
+            Log.i(TAG, "volume held to " + cap);
+        }
+    }
+
+    private final BroadcastReceiver volume = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent i) {
+            handler.post(FamilyGuardService.this::holdVolume);
+            statusSoon(1000);
+        }
+    };
+
+    private String sleepWarned;
+
+    /** The sleep timer: warnings 5 and 1 minutes ahead, then standby. A time long past (the TV was off) is dropped. */
+    private void checkSleep() {
+        FamilyStore store = new FamilyStore(this);
+        long at = store.sleepAt();
+        if (at <= 0) return;
+        long left = at - System.currentTimeMillis();
+        if (left <= 0) {
+            store.setSleepAt(0);
+            if (left > -10 * 60_000L && screenOn()) {
+                Log.i(TAG, "sleep timer: off");
+                turnOff();
+            }
+            return;
+        }
+        int m = (int) ((left + 59_999) / 60_000);
+        if ((m == 5 || m == 1) && screenOn()) {
+            String key = at + "/" + m;
+            if (!key.equals(sleepWarned)) {
+                sleepWarned = key;
+                showWarning("The TV turns off in " + m + (m == 1 ? " minute" : " minutes"), 15_000);
+            }
+        }
+    }
+
+    // Companion page: status and snapshots ----------------------------------------------------------------------
+
+    private String lastStatus;
+    private long lastStatusAt;
+    private final Runnable statusTask = this::reportStatus;
+
+    /** After a window change, a moment later, so the new app's media session is up. */
+    private void statusSoon(long ms) {
+        handler.removeCallbacks(statusTask);
+        handler.postDelayed(statusTask, ms);
+    }
+
+    /** Tells the page what is on screen when that changed, and at least once a minute while it hasn't. */
+    private void reportStatus() {
+        if (!FamilyCompanion.paired(this)) return;
+        try {
+            boolean on = ((android.os.PowerManager) getSystemService(POWER_SERVICE)).isInteractive();
+            org.json.JSONObject j = new org.json.JSONObject().put("screen", on);
+            if (on && frontPkg != null) {
+                j.put("pkg", frontPkg).put("label", frontLabel());
+                FamilyMedia.Now m = FamilyMedia.now(this, frontPkg);
+                if (m != null) j.put("title", m.title).put("sub", m.sub).put("playing", m.playing);
+                android.media.AudioManager am = audio();
+                j.put("volume", am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC))
+                        .put("muted", am.isStreamMute(android.media.AudioManager.STREAM_MUSIC));
+            }
+            String s = j.toString();
+            long now = android.os.SystemClock.elapsedRealtime();
+            if (s.equals(lastStatus) && now - lastStatusAt < 60_000) return;
+            lastStatus = s;
+            lastStatusAt = now;
+            FamilyCompanion.status(this, j);
+        } catch (Exception e) {
+            Log.w(TAG, "status: " + e);
+        }
+    }
+
+    /** The front app as a parent would name it. */
+    private String frontLabel() {
+        String pkg = frontPkg;
+        if (pkg.equals(getPackageName())) {
+            String c = frontClass == null ? "" : frontClass;
+            if (c.endsWith(".FamilyPinActivity")) return "PIN screen";
+            if (c.endsWith(".FamilyParentActivity")) return "Parent area";
+            if (c.endsWith(".ClockActivity")) return "Clock (idle)";
+            return "Home";
+        }
+        if (GOOGLE_TV_HOME.equals(pkg)) return "Google TV home";
+        if (FamilyTileActivity.TV_APP.equals(pkg)) return "Live TV or an input";
+        try {
+            android.content.pm.PackageManager pm = getPackageManager();
+            return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)));
+        } catch (Exception e) {
+            return pkg;
+        }
+    }
+
+    /** The page's Snapshot: a screenshot of what is on screen, scaled down, as a JPEG. */
+    private void snapshot(long id) {
+        String label = frontPkg == null ? null : frontLabel();
+        if (!((android.os.PowerManager) getSystemService(POWER_SERVICE)).isInteractive()) {
+            FamilyCompanion.snapshot(this, id, null, false, label, "The TV screen is off");
+            return;
+        }
+        if (android.os.Build.VERSION.SDK_INT < 30) {
+            FamilyCompanion.snapshot(this, id, null, false, label, "This TV can't take screenshots");
+            return;
+        }
+        shoot(id, label);
+    }
+
+    @android.annotation.TargetApi(30)
+    private void shoot(long id, String label) {
+        takeScreenshot(android.view.Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
+            @Override
+            public void onSuccess(ScreenshotResult r) {
+                new Thread(() -> encode(id, r, label), "family-snapshot").start();
+            }
+
+            @Override
+            public void onFailure(int code) {
+                Log.w(TAG, "screenshot failed: " + code);
+                FamilyCompanion.snapshot(FamilyGuardService.this, id, null, false, label,
+                        "The TV couldn't take a screenshot (code " + code + ")");
+            }
+        });
+    }
+
+    @android.annotation.TargetApi(30)
+    private void encode(long id, ScreenshotResult r, String label) {
+        android.hardware.HardwareBuffer hb = r.getHardwareBuffer();
+        try {
+            android.graphics.Bitmap hw = android.graphics.Bitmap.wrapHardwareBuffer(hb, r.getColorSpace());
+            if (hw == null) throw new IllegalStateException("no bitmap");
+            android.graphics.Bitmap sw = hw.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
+            hw.recycle();
+            int w = FamilySnap.WIDTH, h = Math.round(sw.getHeight() * (float) w / sw.getWidth());
+            android.graphics.Bitmap small = android.graphics.Bitmap.createScaledBitmap(sw, w, h, true);
+            if (small != sw) sw.recycle();
+            int[] px = new int[w * h];
+            small.getPixels(px, 0, w, 0, 0, w, h);
+            int[] sample = new int[px.length / 97 + 1];
+            for (int i = 0, k = 0; i < px.length && k < sample.length; i += 97, k++) sample[k] = px[i];
+            boolean dark = FamilySnap.mostlyBlack(sample);
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            small.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, out);
+            small.recycle();
+            FamilyCompanion.snapshot(this, id, out.toByteArray(), dark, label, null);
+        } catch (Exception e) {
+            Log.w(TAG, "snapshot: " + e);
+            FamilyCompanion.snapshot(this, id, null, false, label, "The TV couldn't encode the screenshot");
+        } finally {
+            hb.close();
+        }
+    }
+
+    @Override
+    protected void onServiceConnected() {
+        FamilyLooks.refresh(this);   // the default theme on a new TV; the current one again after an update
+        FamilyCompanion.addListener(companion);
+        FamilyCompanion.sync(this);
+        FamilyCompanion.startWaiting(this);
+        super.onServiceConnected();
+        ServiceRepair.connected(this, getClass());   // put back after a force stop, like upstream's key helpers
+        IntentFilter f = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        f.addAction(Intent.ACTION_SCREEN_ON);
+        registerReceiver(screen, f);
+        registerReceiver(volume, new IntentFilter("android.media.VOLUME_CHANGED_ACTION"));
+        inputObserver = new ContentObserver(handler) {
+            @Override
+            public void onChange(boolean selfChange) {
+                // Leaving the TV app also changes the input (to 21, none); let the next window event land first.
+                handler.postDelayed(() -> {
+                    if (FamilyTileActivity.TV_APP.equals(frontPkg)) check("input changed");
+                }, 1500);
+            }
+        };
+        try {
+            getContentResolver().registerContentObserver(Settings.Secure.getUriFor(TCL_INPUT_SETTING), false,
+                    inputObserver);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "can't watch the TV input setting: " + e);
+        }
+        handler.postDelayed(tick, TICK_MS);
+        handler.postDelayed(this::learnFront, 1_000);
+        Log.i(TAG, "connected; TV input reads " + currentDeviceId());
+    }
+
+    @Override
+    public void onAccessibilityEvent(AccessibilityEvent e) {
+        if (e.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || e.getPackageName() == null) return;
+        String pkg = e.getPackageName().toString();
+        boolean channelWindow = TCL_CHANNEL.equals(pkg);
+        if (TV_PARTS.contains(pkg)) pkg = FamilyTileActivity.TV_APP;
+        if (SETTINGS_PARTS.contains(pkg)) pkg = TV_SETTINGS;
+        String cls = e.getClassName() == null ? null : e.getClassName().toString();
+        FamilyStore store = new FamilyStore(this);
+        if (store.alwaysOpen().contains(pkg) && !pkg.equals(getPackageName())) return;   // overlays: no visit
+        if (GOOGLE_TV_HOME.equals(pkg)) {
+            // Google TV's launcher routes the remote's app buttons, so it is never covered (that put our PIN, then
+            // Google's profile PIN, in front of a free app). Like our Home it ends the visit; what it opens is checked.
+            if (visitPkg != null) {
+                Log.i(TAG, "visit to " + visitPkg + " ended by Google TV");
+                FamilyGate.revoke(visitPkg);
+                FamilyGate.revoke(FamilyTileActivity.TV_APP_INPUT);
+            }
+            visitPkg = null;
+            channelSeen = false;
+            frontPkg = pkg;
+            frontClass = cls;
+            statusSoon(2000);
+            return;
+        }
+        if (pkg.equals(getPackageName())) {
+            // Our PIN pad and tiles sit over the visit; Home ends it (MainActivity.onResume revokes).
+            if (MainActivity.class.getName().equals(cls)) {
+                visitPkg = null;
+                channelSeen = false;
+            }
+            if (cls == null || !cls.startsWith(getPackageName())) return;   // a popup inside our app
+        } else if (visitPkg != null && !visitPkg.equals(pkg)) {
+            boolean handoff = FamilyGate.grantedWithin(visitPkg, HANDOFF_MS);
+            Log.i(TAG, "visit to " + visitPkg + " ended by " + pkg + (handoff ? " (handoff)" : ""));
+            FamilyGate.revoke(visitPkg);
+            FamilyGate.revoke(FamilyTileActivity.TV_APP_INPUT);
+            if (handoff) FamilyGate.grant(pkg);
+            visitPkg = null;
+            channelSeen = false;
+        }
+        if (!pkg.equals(getPackageName())) {
+            if (visitPkg == null) channelSeen = false;   // a new visit starts clean
+            visitPkg = pkg;
+        }
+        if (channelWindow) channelSeen = true;
+        frontPkg = pkg;
+        frontClass = cls;
+        statusSoon(2000);
+        check("window");
+    }
+
+    /**
+     * After an update, a crash or a turn-off-and-on of the service, no window event says what is already in front,
+     * so a locked app kept playing until the next app opened. Ask once for the active window's package (its name
+     * only; this is the one use of canRetrieveWindowContent) and treat it as a new visit, which fails closed.
+     */
+    private void learnFront() {
+        if (frontPkg != null) return;
+        android.view.accessibility.AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null || root.getPackageName() == null) return;
+        String pkg = root.getPackageName().toString();
+        Log.i(TAG, "in front at start: " + pkg);
+        if (TV_PARTS.contains(pkg)) pkg = FamilyTileActivity.TV_APP;
+        frontPkg = pkg;
+        if (!pkg.equals(getPackageName()) && !GOOGLE_TV_HOME.equals(pkg)
+                && !new FamilyStore(this).alwaysOpen().contains(pkg)) {
+            visitPkg = pkg;
+        }
+        check("start");
+    }
+
+    /** Covers the app in front if it needs the PIN now, and shows the free window's warnings. */
+    private void check(String why) {
+        String pkg = frontPkg;
+        if (pkg == null) return;
+        if (pkg.equals(getPackageName())) {
+            if (PARENT_SCREENS.contains(frontClass) && !FamilyParentActivity.sessionOpen()) {
+                cover(pkg, why);
+            }
+            return;
+        }
+        if (FamilyParentActivity.sessionOpen() || GOOGLE_TV_HOME.equals(pkg)) return;
+        FamilyStore store = new FamilyStore(this);
+        if (store.alwaysOpen().contains(pkg)) return;
+        if (FamilyTileActivity.TV_APP.equals(pkg)) {
+            checkTvApp(store, why);
+            return;
+        }
+        if (FamilyGate.needsPin(this, pkg)) {
+            cover(pkg, why);
+            return;
+        }
+        warnIfEnding(store, pkg);
+    }
+
+    /**
+     * The TV app plays the HDMI inputs and Live TV (antenna and TCL Channel) alike, so its lock depends on the input
+     * on screen: an open HDMI input plays freely, Live TV needs the PIN unless it was unlocked for this visit.
+     */
+    private void checkTvApp(FamilyStore store, String why) {
+        String tv = FamilyTileActivity.TV_APP;
+        if (FamilyGate.isUnlocked(this, tv)) return;
+        Boolean open = inputOpen(store);
+        if (Boolean.TRUE.equals(open)) return;
+        // Unreadable: trust an input tile opened this visit rather than cover a game console.
+        if (open == null && FamilyGate.isUnlocked(this, FamilyTileActivity.TV_APP_INPUT)) return;
+        cover(tv, why + " (input " + currentDeviceId() + ")");
+    }
+
+    /**
+     * True for an open HDMI input or a cast, false for Live TV or a locked input, null when unreadable. TCL reports
+     * the hardware device id: HDMI 15-18 and the tuner 2. Everything without hardware reads 21: TCL Channel, AirPlay
+     * and no input at all, so 21 counts as Live TV only once TCL Channel's own player has shown in this visit.
+     */
+    private Boolean inputOpen(FamilyStore store) {
+        String id = currentDeviceId();
+        if (id == null) return null;
+        if ("21".equals(id)) return !channelSeen;
+        Set<String> locked = store.lockedInputs();
+        for (java.util.Map.Entry<String, String> in : store.inputs().entrySet()) {
+            if (in.getValue().equals("HW" + id)) return !locked.contains(in.getKey());
+        }
+        return false;
+    }
+
+    private String currentDeviceId() {
+        try {
+            String v = Settings.Secure.getString(getContentResolver(), TCL_INPUT_SETTING);
+            return v == null || v.trim().isEmpty() ? null : v.trim();
+        } catch (RuntimeException e) {
+            if (!inputUnreadableLogged) Log.w(TAG, "TV input setting unreadable: " + e);
+            inputUnreadableLogged = true;
+            return null;
+        }
+    }
+
+    private void cover(String pkg, String why) {
+        Log.i(TAG, "cover " + pkg + " " + frontClass + " (" + why + ")");
+        hideWarning();
+        startActivity(FamilyPinActivity.forCover(this, pkg));
+    }
+
+    // Free-window warnings ------------------------------------------------------------------------------------
+
+    /** An app open only because of free time (the window or Free time now) gets a banner at each warning minute
+     *  before free time ends. */
+    private void warnIfEnding(FamilyStore store, String pkg) {
+        if (FamilyGate.isUnlocked(this, pkg)) return;   // unlocked with the PIN: the window's end doesn't apply
+        FamilyPolicy policy = store.policy();
+        ZonedDateTime now = ZonedDateTime.now();
+        if (!policy.freeOnlyByWindow(pkg, now)) return;
+        long left = policy.freeMinutesLeft(now);
+        List<Integer> marks = store.warnings();
+        for (int m : marks) {
+            if (left <= m && left > m - 1) {
+                // A Free time now gets its own key, so it warns even on a day the window already warned.
+                String key = (policy.bonusMinutesLeft(now) == left ? "bonus" + store.bonusUntil() : now.toLocalDate()) + "/" + m;
+                if (!key.equals(warnedKey)) {
+                    warnedKey = key;
+                    Log.i(TAG, "warning " + m + " min over " + pkg);
+                    showWarning("Free time ends in " + m + " minutes");
+                }
+                return;
+            }
+        }
+    }
+
+    /** A message from the parent's page: the warning banner, held longer. */
+    private void showMessage(String text) {
+        Log.i(TAG, "message from the page");
+        showWarning(text, 30_000);
+    }
+
+    private void showWarning(String text) {
+        showWarning(text, 10_000);
+    }
+
+    private void showWarning(String text, long ms) {
+        hideWarning();
+        WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        float d = getResources().getDisplayMetrics().density;
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(Color.WHITE);
+        t.setTextSize(26);
+        int p = Math.round(20 * d);
+        t.setPadding(p * 2, p, p * 2, p);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(16 * d);
+        bg.setColor(0xE6202830);
+        t.setBackground(bg);
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+        lp.y = Math.round(48 * d);
+        try {
+            wm.addView(t, lp);
+            warning = t;
+            chime();
+            handler.removeCallbacks(hideTask);
+            handler.postDelayed(hideTask, ms);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "warning not shown: " + e);
+        }
+    }
+
+    /** A short double beep at the TV's own media volume, so the warning is heard over a show. */
+    private void chime() {
+        try {
+            android.media.ToneGenerator tone =
+                    new android.media.ToneGenerator(android.media.AudioManager.STREAM_MUSIC, 80);
+            tone.startTone(android.media.ToneGenerator.TONE_PROP_BEEP2, 400);
+            handler.postDelayed(tone::release, 1_000);
+        } catch (RuntimeException e) {
+            Log.w(TAG, "no chime: " + e);
+        }
+    }
+
+    private void hideWarning() {
+        if (warning == null) return;
+        try {
+            ((WindowManager) getSystemService(WINDOW_SERVICE)).removeView(warning);
+        } catch (RuntimeException ignored) {
+        }
+        warning = null;
+    }
+
+    @Override
+    public void onInterrupt() { }
+
+    @Override
+    public void onDestroy() {
+        FamilyCompanion.removeListener(companion);
+        FamilyCompanion.stopWaiting();
+        handler.removeCallbacksAndMessages(null);
+        hideWarning();
+        try {
+            unregisterReceiver(screen);
+            unregisterReceiver(volume);
+        } catch (RuntimeException ignored) {
+        }
+        if (inputObserver != null) getContentResolver().unregisterContentObserver(inputObserver);
+        // No ServiceRepair.disconnected: the record stays, so Home turns the gatekeeper back on if it was turned
+        // off. Turning it off for good is a parent job over ADB (family/README.md).
+        super.onDestroy();
+    }
+}

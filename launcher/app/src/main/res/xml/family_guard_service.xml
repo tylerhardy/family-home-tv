@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- family: the gatekeeper hears which window is in front (package and class). canRetrieveWindowContent is only
+     for the active window's package name once at start (FamilyGuardService.learnFront); no content is read.
+     canTakeScreenshot: only when a parent presses Snapshot on the companion page (FamilyGuardService.snapshot). -->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:notificationTimeout="100"
+    android:canRetrieveWindowContent="true"
+    android:canTakeScreenshot="true"
+    android:description="@string/family_guard_description" />

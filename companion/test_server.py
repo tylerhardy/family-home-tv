@@ -1,0 +1,139 @@
+"""The parent login and the TV token, against a real server on a free port: python3 -m unittest test_server"""
+import http.client
+import os
+import tempfile
+import threading
+import unittest
+import urllib.parse
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+import server
+
+
+def start(trust=False):
+    d = Path(tempfile.mkdtemp())
+    server.Handler.store = server.Store(d / "state.json")
+    server.Handler.asks = server.Asks()
+    server.Handler.hub = server.Hub()
+    server.Handler.activity = server.Activity(d / "activity.json")
+    server.Handler.remote_dir = d / "remote"
+    server.Handler.token_sha = server.hashlib.sha256(b"tv-secret").hexdigest()
+    server.Handler.auth = server.Auth(d, trust)
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd, d
+
+
+class Base(unittest.TestCase):
+    trust = False
+
+    def setUp(self):
+        self.httpd, self.dir = start(self.trust)
+        self.addCleanup(self.httpd.shutdown)
+
+    def req(self, method, path, body=None, headers=None):
+        c = http.client.HTTPConnection("127.0.0.1", self.httpd.server_port, timeout=5)
+        h = {"Host": "tv.example"} | (headers or {})
+        c.request(method, path, body=body, headers=h)
+        r = c.getresponse()
+        r.data = r.read()
+        c.close()
+        return r
+
+    def login(self, pw):
+        return self.req("POST", "/login", urllib.parse.urlencode({"password": pw}),
+                        {"Content-Type": "application/x-www-form-urlencoded"})
+
+
+class Login(Base):
+    def test_no_password_refuses_everyone(self):
+        self.assertEqual(self.req("GET", "/api/state").status, 401)
+        self.assertEqual(self.req("GET", "/").status, 303)
+        self.assertIn(b"--set-password", self.req("GET", "/login").data)
+        self.assertEqual(self.login("anything").status, 200)          # the same page, no session
+        self.assertIsNone(self.login("anything").getheader("Set-Cookie"))
+
+    def test_login_then_logout(self):
+        server.Auth(self.dir).set_password("correct horse")
+        self.assertEqual(self.login("wrong one").status, 401)
+        r = self.login("correct horse")
+        self.assertEqual(r.status, 303)
+        cookie = r.getheader("Set-Cookie")
+        self.assertIn("HttpOnly", cookie)
+        self.assertIn("SameSite=Lax", cookie)
+        jar = {"Cookie": cookie.split(";")[0]}
+        self.assertEqual(self.req("GET", "/api/state", headers=jar).status, 200)
+        self.assertEqual(self.req("GET", "/", headers=jar).status, 200)
+        self.assertEqual(self.req("POST", "/logout", headers=jar).status, 303)
+        self.assertEqual(self.req("GET", "/api/state", headers=jar).status, 401)
+
+    def test_session_survives_a_restart_and_a_new_password_ends_it(self):
+        server.Auth(self.dir).set_password("correct horse")
+        jar = {"Cookie": self.login("correct horse").getheader("Set-Cookie").split(";")[0]}
+        server.Handler.auth = server.Auth(self.dir)                   # a restart reads the sessions back
+        self.assertEqual(self.req("GET", "/api/state", headers=jar).status, 200)
+        server.Handler.auth.set_password("battery staple")
+        self.assertEqual(self.req("GET", "/api/state", headers=jar).status, 401)
+
+    def test_remote_user_header_is_ignored(self):
+        server.Auth(self.dir).set_password("correct horse")
+        self.assertEqual(self.req("GET", "/api/state", headers={"Remote-User": "x"}).status, 401)
+
+    def test_lockout(self):
+        server.Auth(self.dir).set_password("correct horse")
+        for _ in range(server.LOCK_AFTER):
+            self.login("wrong one")
+        r = self.login("correct horse")
+        self.assertEqual(r.status, 401)
+        self.assertIn(b"Too many tries", r.data)
+
+    def test_cross_site_writes_refused(self):
+        server.Auth(self.dir).set_password("correct horse")
+        jar = {"Cookie": self.login("correct horse").getheader("Set-Cookie").split(";")[0]}
+        evil = jar | {"Origin": "https://evil.example", "Content-Type": "application/json"}
+        self.assertEqual(self.req("PUT", "/api/message", b'{"text":"hi"}', evil).status, 403)
+        self.assertEqual(self.req("POST", "/logout", headers={"Origin": "https://evil.example"}).status, 403)
+
+    def test_short_password_refused(self):
+        with self.assertRaises(ValueError):
+            server.Auth(self.dir).set_password("short")
+
+    def test_secure_cookie_behind_https(self):
+        server.Auth(self.dir).set_password("correct horse")
+        r = self.req("POST", "/login", "password=correct+horse",
+                     {"Content-Type": "application/x-www-form-urlencoded", "X-Forwarded-Proto": "https"})
+        self.assertIn("Secure", r.getheader("Set-Cookie"))
+
+
+class TrustProxy(Base):
+    trust = True
+
+    def test_page_open_without_login(self):
+        self.assertEqual(self.req("GET", "/api/state").status, 200)
+        self.assertEqual(self.req("GET", "/login").status, 303)
+
+
+class TvToken(Base):
+    def test_tv_paths_use_the_token_not_the_login(self):
+        self.assertEqual(self.req("GET", "/tv/settings").status, 401)
+        self.assertIn(self.req("GET", "/tv/settings", headers={"Authorization": "Bearer tv-secret"}).status,
+                      (200, 204))
+        self.assertEqual(self.req("GET", "/tv/healthz").status, 200)
+        self.assertEqual(self.req("GET", "/tv/icons/icon.svg").status, 200)
+
+
+class SetPasswordCli(unittest.TestCase):
+    def test_from_stdin(self):
+        d = tempfile.mkdtemp()
+        with mock.patch("sys.stdin") as stdin:
+            stdin.isatty.return_value = False
+            stdin.readline.return_value = "correct horse\n"
+            server.main(["--data", d, "--set-password"])
+        self.assertTrue(server.Auth(Path(d)).login("correct horse"))
+        self.assertEqual(oct(os.stat(Path(d) / "parent_password").st_mode & 0o777), "0o600")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,67 @@
+# TCL 85QM7K, Google TV (Android 12, STT2.230203.001 AS83, G08_4K_US, TCL firmware V8-0012T02-LF1V134)
+# Family fork list. Based on examples/tcl-qm6k-google-tv and examples/tcl-g08-us-google-tv, filtered to the
+# packages installed on this set, minus a keep list.
+#
+# Apply:   TV_HOST=<tv ip> tools/disable.sh family/lists/85qm7k-debloat.txt
+# Check:   TV_HOST=<tv ip> tools/venv/bin/python -I tools/check.py family/lists/85qm7k-debloat.txt
+# Undo:    TV_HOST=<tv ip> tools/restore.sh family/lists/85qm7k-debloat.txt com.google.android.apps.tv.launcherx
+# Applied in batches by uncommenting, so the one recovery record covers every batch.
+#
+# Not here on purpose: launcherx and setupwraith. They go in family/lists/85qm7k-home.txt once the family
+# launcher is Home and the Wi-Fi network no longer belongs to setupwraith.
+#
+# Keep list (never disable): com.android.vending, com.google.android.gms, com.google.android.gsf,
+# com.google.android.tv.remote.service, com.google.android.apps.mediashell, com.tcl.airplay2,
+# com.mediatek.AirplayAPK, com.mediatek.airplaydaemon, com.tcl.smartalexa, com.tcl.ttvs (firmware updater and
+# maybe Alexa; turn ACR off in TCL Settings > Privacy instead), com.tcl.tv, com.tcl.tvinput, com.tcl.gamebar,
+# com.tcl.suspension, com.tcl.systemserver, com.tcl.providers.config, com.tcl.globalkeyoverlay,
+# com.tcl.initsetup, com.tcl.useragreement, com.tcl.factory.view, com.tcl.autopair, com.tvos,
+# com.google.android.inputmethod.latin, com.google.android.katniss, com.google.android.tts,
+# com.mediatek.backgrounddetection, every com.android.* core package.
+
+# Batch 1: retail demo, hotel mode, TCL promos and FAST channels
+com.tcl.exhibit                        # store demo
+com.tcl.esticker                       # retail-demo sticker
+com.tcl.hotelmenu                      # hotel-mode portal
+com.tcl.messagebox                     # TCL push messages and promos
+com.tcl.tv.plus                        # TCL TV+ content app
+# com.tcl.channelplus                  # re-enabled 2026-12-02 (owner): TCL Channel's free channels are Live TV until the antenna is hooked up
+com.tcl.tv.tclhome_passive             # pushes TCL content to the home screen at boot
+com.tcl.ocean.instructions             # e-manual
+
+# Batch 2: telemetry, silent installers, partner attribution
+com.tcl.logkit                         # log capture and upload
+com.tcl.usercenter                     # TCL account sign-in nags
+com.tcl.partnercustomizer              # TCL tweaks to Google TV home rows
+com.tcl.interactive                    # TCL TIAS background service
+com.tcl.smartlink.core                 # bundles a silent app installer
+android.autoinstalls.config.google.gtvpai   # silently installs partner apps
+com.google.android.partnersetup        # RLZ partner-attribution pings
+com.google.android.feedback            # feedback reports to Google
+
+# Batch 3: Google extras nobody here uses
+com.google.android.apps.tv.dreamx      # ambient mode screensaver (shows promos); the basic Colors one remains
+com.google.android.play.games          # Play Games
+com.google.android.onetimeinitializer  # setup leftovers
+com.google.android.syncadapters.calendar
+com.android.printspooler               # printing
+com.google.android.youtube.tvmusic     # YouTube Music
+com.google.android.videos              # Play Movies & TV
+
+# Batch 4: streaming preloads the family doesn't use (owner's choice, 2026-12-02).
+# Kept: Spotify, Prime Video, YouTube, Netflix, Disney+, Paramount+.
+com.hulu.livingroomplus                # Hulu
+com.wbd.stream                         # Max
+com.tubitv                             # Tubi
+com.instagram.airwave                  # Instagram
+com.haystack.android                   # Haystack News
+com.google.android.youtube.tvunplugged # YouTube TV
+
+# Optional, kept for now
+# com.tcl.dashboard                    # TCL Home panel and promos; the G08 US list disables it, the QM6K list keeps it
+# com.tcl.UpdatePeripheral             # TCL soundbar firmware updates
+# com.tcl.t_solo                       # Bluetooth "listen alone" (headphones through the TV)
+# com.tcl.hearaid                      # TCL sound-field settings
+# com.tcl.ui_mediaCenter               # USB media player
+# com.google.android.marvin.talkback   # screen reader
+# com.tcl.onlinesupport                # upstream: restarts even when disabled on this build, so pointless
