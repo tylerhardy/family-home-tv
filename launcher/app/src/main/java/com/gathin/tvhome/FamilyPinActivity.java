@@ -511,7 +511,7 @@ public class FamilyPinActivity extends Activity {
     }
 
     /**
-     * Brings the covered app back in front. Finishing alone isn't enough: many apps (PBS KIDS Video among them) close
+     * Brings the covered app back in front. Finishing alone isn't enough: many apps close
      * their own screen as soon as the cover hides it, and the TV then falls back to Home after a correct PIN. Its
      * launch intent resumes the app's task when it is still there and starts it when it isn't. Not for the TV app,
      * whose launch intent can switch the input.
