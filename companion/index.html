@@ -6,6 +6,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Family Home TV">
 <meta name="theme-color" content="#101418">
+<script>try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch (_) {}</script>
 <title>Family Home TV</title>
 <link rel="icon" href="/tv/icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/tv/icons/apple-touch-icon.png">
@@ -18,8 +19,11 @@
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif;
   color-scheme: light;
 }
+/* dark: the phone's setting, unless this phone picked Light or Dark on the TV tab (data-theme, kept in localStorage) */
+:root[data-theme=dark] { --bg: #0e1116; --card: #171b22; --fg: #e8ebf0; --mut: #98a0ad; --line: #2a303a;
+  --accent: #78a6ff; --on-accent: #0e1116; --on: #4cc27d; --warn: #f0a24a; --bar: #78a6ff; color-scheme: dark; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #0e1116; --card: #171b22; --fg: #e8ebf0; --mut: #98a0ad; --line: #2a303a;
+  :root:not([data-theme=light]) { --bg: #0e1116; --card: #171b22; --fg: #e8ebf0; --mut: #98a0ad; --line: #2a303a;
           --accent: #78a6ff; --on-accent: #0e1116; --on: #4cc27d; --warn: #f0a24a; --bar: #78a6ff; color-scheme: dark; }
 }
 * { box-sizing: border-box; }
@@ -312,7 +316,9 @@ button.week-row { width: 100%; min-height: 0; background: none; border: 0; borde
   <!-- TV -->
   <section data-tab="tv" aria-labelledby="h-look">
     <h2 id="h-look">Look and standby</h2>
-    <div class="row"><label for="look">Theme</label><select id="look"></select></div>
+    <div class="row"><span>This page</span><div class="chips" id="page-theme" role="group" aria-label="This page's look">
+      <button data-theme-pick="">Auto</button><button data-theme-pick="light">Light</button><button data-theme-pick="dark">Dark</button></div></div>
+    <div class="row"><label for="look">TV theme</label><select id="look"></select></div>
     <div class="row"><label for="relock_minutes">Relock after standby</label>
       <select id="relock_minutes"><option value="5">5 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 h</option><option value="120">2 h</option><option value="240">4 h</option></select></div>
   </section>
@@ -771,6 +777,17 @@ function appRows(box, rows) {
     r.append(a, b, bar); box.append(r);
   }
 }
+
+// This phone's light or dark choice: Auto follows the phone. Kept in this browser only, not in the TV's settings.
+function setPageTheme(t) {
+  const root = document.documentElement;
+  t ? root.dataset.theme = t : delete root.dataset.theme;
+  try { t ? localStorage.setItem("theme", t) : localStorage.removeItem("theme"); } catch (_) {}
+  document.querySelector('meta[name="theme-color"]').content = t === "light" ? "#f2f4f7" : t === "dark" ? "#0e1116" : "#101418";
+  for (const b of $("page-theme").children) b.setAttribute("aria-pressed", (b.dataset.themePick || "") === (t || ""));
+}
+for (const b of $("page-theme").children) b.onclick = () => setPageTheme(b.dataset.themePick || null);
+setPageTheme(document.documentElement.dataset.theme || null);
 
 function renderActivity() {
   if (!activity) return;
