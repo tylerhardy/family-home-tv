@@ -668,7 +668,7 @@ public class FamilyGuardService extends AccessibilityService {
         }
         String in = inputKey();
         if (in != null && policy.overLimit(in)) {
-            cover(tv, why + " (limit " + in + ")");
+            cover(tv, why + " (limit " + in + ")", in);
             return;
         }
         if (!warnBedtime(store, policy, ZonedDateTime.now()) && in != null) warnLimit(store, policy, in);
@@ -717,12 +717,16 @@ public class FamilyGuardService extends AccessibilityService {
     }
 
     private void cover(String pkg, String why) {
+        cover(pkg, why, null);
+    }
+
+    private void cover(String pkg, String why, String key) {
         // A window event from the app can arrive after our PIN screen's own, leaving the app "in front" here while
         // the PIN screen already covers it; each tick then stacked another cover on it.
         if (FamilyPinActivity.showingFor(pkg)) return;
         Log.i(TAG, "cover " + pkg + " " + frontClass + " (" + why + ")");
         hideWarning();
-        startActivity(FamilyPinActivity.forCover(this, pkg));
+        startActivity(FamilyPinActivity.forCover(this, pkg, key));
     }
 
     // Free-window warnings ------------------------------------------------------------------------------------

@@ -37,12 +37,15 @@ import java.util.concurrent.Executors;
  * also pings the parent on Discord. An Allow opens it as the PIN would, for this visit. The PIN keeps working.
  */
 public class FamilyPinActivity extends Activity {
-    static final String EXTRA_MODE = "family_mode", EXTRA_PKG = "family_pkg", EXTRA_TARGET = "family_target";
+    static final String EXTRA_MODE = "family_mode", EXTRA_PKG = "family_pkg", EXTRA_TARGET = "family_target",
+            EXTRA_KEY = "family_key";
     static final int MODE_LAUNCH = 0, MODE_COVER = 1, MODE_PARENT = 2, MODE_SET = 3;
 
     private FamilyStore store;
     private int mode;
     private String pkg;
+    /** "tvinput.<tile>" when this covers an input over its own daily limit; null otherwise. */
+    private String key;
     /** The package a resumed cover or launch PIN screen stands for, so the guard doesn't stack another on it. */
     private static volatile String showingFor;
 
@@ -99,7 +102,14 @@ public class FamilyPinActivity extends Activity {
     }
 
     static Intent forCover(Context ctx, String pkg) {
+        return forCover(ctx, pkg, null);
+    }
+
+    /** A cover for the TV app over an input tile's input whose own limit is used up: key is "tvinput.<tile>", so
+     *  the screen names the tile and says why. */
+    static Intent forCover(Context ctx, String pkg, String key) {
         return new Intent(ctx, FamilyPinActivity.class).putExtra(EXTRA_MODE, MODE_COVER).putExtra(EXTRA_PKG, pkg)
+                .putExtra(EXTRA_KEY, key)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION);
     }
 
@@ -142,6 +152,7 @@ public class FamilyPinActivity extends Activity {
     private void readIntent(Intent i) {
         mode = i.getIntExtra(EXTRA_MODE, MODE_LAUNCH);
         pkg = i.getStringExtra(EXTRA_PKG);
+        key = i.getStringExtra(EXTRA_KEY);
         target = i.getParcelableExtra(EXTRA_TARGET);
     }
 
@@ -370,7 +381,8 @@ public class FamilyPinActivity extends Activity {
 
     /** Bedtime or a used-up daily limit, after the app's name; empty for the ordinary lock. */
     private String why() {
-        String r = store.policy().reason(pkg, java.time.ZonedDateTime.now());
+        // A fresh store: the screen outlives a change of who is watching, and each child has their own rules.
+        String r = new FamilyStore(this).policy().reason(key != null ? key : pkg, java.time.ZonedDateTime.now());
         if ("bedtime".equals(r)) return " · Bedtime";
         if ("limit".equals(r)) return " · Time's up for today";
         return "";
@@ -389,7 +401,9 @@ public class FamilyPinActivity extends Activity {
                 break;
             default:
                 title.setText("Enter PIN");
-                subtitle.setText(getPackageName().equals(pkg) ? "Launcher settings" : appLabel(pkg) + why());
+                subtitle.setText(getPackageName().equals(pkg) ? "Launcher settings"
+                        : (key != null && key.startsWith(FamilyPolicy.INPUT_KEY)
+                        ? FamilyTileActivity.label(this, key.substring(FamilyPolicy.INPUT_KEY.length())) : appLabel(pkg)) + why());
         }
         askButton.setVisibility(canAsk() ? View.VISIBLE : View.GONE);
         StringBuilder s = new StringBuilder();
