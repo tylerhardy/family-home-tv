@@ -35,7 +35,7 @@ address and the token. Open the page, log in, and pair the remote from the Remot
 | `COOKIE_SECURE=1` | Marks the session cookie Secure. Set automatically behind a proxy that sends `X-Forwarded-Proto: https`. |
 | `NTFY_URL`, `NTFY_TOKEN_FILE` | Optional phone alerts through [ntfy](https://ntfy.sh): the topic URL (pick a long random topic on ntfy.sh, or use your own server), and a file holding an access token if the server needs one. |
 | `DISCORD_WEBHOOK_FILE` | Optional: the same alerts to a Discord channel, from a file holding its webhook URL. |
-| `NOTIFY_EVENTS` | Which alerts: `ask` (a child pressed Ask a parent), `lockout` (too many wrong PINs) and `weekly` (the summary below). All three by default. |
+| `NOTIFY_EVENTS` | Which alerts: `ask` (a child pressed Ask a parent), `lockout` (too many wrong PINs), `weekly` (the summary below) and `silent` (the remote sees the screen on, but the launcher hasn't reported for 10 minutes, so the PIN may be off; needs `TV_IP` and a paired remote). All four by default. |
 | `WEEKLY_SUMMARY` | When the weekly summary goes out, in the server's time zone (`TZ`): `sun 19:00` by default, or `off`. Screen time for the last seven days, the top apps, the busiest day and how often a child asked. `python3 server.py --data <dir> --summary` prints it. |
 | `PAGE_URL` | The page's address, so an alert opens it. |
 | `HA_TOKEN_FILE` | Optional: turns on the Home Assistant routes under `/ha/`, with a token of their own (`openssl rand -hex 32`). See below. |

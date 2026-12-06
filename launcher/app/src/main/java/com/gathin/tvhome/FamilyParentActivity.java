@@ -109,10 +109,15 @@ public class FamilyParentActivity extends Activity {
 
     /** The screen last drawn, so a redraw of the same screen keeps the focus on the row just changed. */
     private int renderedScreen = -1;
+    /** The row each screen last had focus on, so Back lands on the row that opened the sub-screen. */
+    private final java.util.Map<Integer, Integer> lastRow = new java.util.HashMap<>();
 
     private void render() {
-        int keep = 0;
-        if (screen == renderedScreen && list.getFocusedChild() != null) keep = list.indexOfChild(list.getFocusedChild());
+        if (renderedScreen >= 0 && list.getFocusedChild() != null) {
+            lastRow.put(renderedScreen, list.indexOfChild(list.getFocusedChild()));
+        }
+        Integer remembered = lastRow.get(screen);
+        int keep = remembered == null ? 0 : remembered;
         list.removeAllViews();
         switch (screen) {
             case APPS: renderApps(); break;

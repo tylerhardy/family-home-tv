@@ -107,6 +107,7 @@ ACTIVITY_DAYS, ACTIVITY_MAX = 8, 5000
 SNAP_MAX, SNAP_KEEP, SNAP_ASK_S = 4 * 1024 * 1024, 600, 60
 EVENT_KINDS = ("unlock", "lockout", "parent")
 STALE_S = 180                     # a TV that hasn't reported for this long is treated as off
+SILENT_S = 600                    # screen on this long with no report from the launcher: alert
 SESSION_DAYS, SESSIONS_MAX = 30, 20
 COOKIE = "fht_session"
 LOCK_AFTER, LOCK_MAX_S = 5, 900   # wrong passwords before the login locks; the longest lock
@@ -453,9 +454,10 @@ class Notifier:
     Discord: DISCORD_WEBHOOK_FILE names a file holding a channel webhook URL. ntfy (ntfy.sh or your own server):
     NTFY_URL is the topic URL, such as https://ntfy.sh/a-long-random-topic, and NTFY_TOKEN_FILE optionally names a
     file holding an access token. NOTIFY_EVENTS picks what is sent: ask (a child pressed Ask a parent), lockout
-    (too many wrong PINs) and weekly (the summary WEEKLY_SUMMARY schedules); all three by default.
+    (too many wrong PINs), weekly (the summary WEEKLY_SUMMARY schedules) and silent (the remote sees the screen on
+    but the launcher has stopped reporting, so the PIN may be off); all four by default.
     """
-    EVENTS = ("ask", "lockout", "weekly")
+    EVENTS = ("ask", "lockout", "weekly", "silent")
 
     def __init__(self, discord=None, ntfy=None, ntfy_token=None, page=None, events=EVENTS):
         self.discord, self.ntfy, self.ntfy_token, self.page = discord, ntfy, ntfy_token, page
@@ -1245,6 +1247,39 @@ def weekly_loop(when, sent_file):
         time.sleep(60)
 
 
+def silent_due(remote, seen, now, alerted):
+    """Whether to alert that the launcher went quiet: the remote is connected and says the screen is on, the last
+    report is over SILENT_S old (or there never was one), and this quiet spell hasn't been alerted yet."""
+    if not remote or not remote.get("connected") or remote.get("on") is not True or alerted:
+        return False
+    return seen is None or now - seen > SILENT_S
+
+
+def silent_loop():
+    """Once a minute. A firmware update can turn the launcher's services off, and then nothing asks for the PIN
+    while every screen looks normal; the remote's own screen-on report is the independent witness."""
+    alerted = False
+    while True:
+        try:
+            with LOCK:
+                st = Handler.status
+            seen = st["seen"] if st else None
+            remote = Handler.remote.state() if Handler.remote else None
+            now = time.time()
+            if seen is not None and now - seen <= STALE_S:
+                alerted = False
+            elif silent_due(remote, seen, now, alerted):
+                mins = "a while" if seen is None else f"{round((now - seen) / 60)} minutes"
+                Handler.notifier.send("silent", "The TV's launcher went quiet",
+                                      f"The screen is on, but the launcher hasn't reported for {mins}. The PIN may "
+                                      "not be asked: open Home on the TV, or run family/tools/check.sh --fix.",
+                                      priority=4, tags=("warning",))
+                alerted = True
+        except Exception as e:  # noqa: BLE001 - the loop must survive anything
+            sys.stderr.write("silent check: %s\n" % e)
+        time.sleep(60)
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8765)))
@@ -1304,6 +1339,8 @@ def main(argv=None):
     if when and ch and "weekly" in events:
         threading.Thread(target=weekly_loop, args=(when, data / "weekly_sent"), daemon=True).start()
         print("weekly summary: " + os.environ.get("WEEKLY_SUMMARY", "sun 19:00"), file=sys.stderr)
+    if ch and "silent" in events and Handler.wol_ip:
+        threading.Thread(target=silent_loop, daemon=True).start()
     Handler.token_sha = hashlib.sha256(token.encode()).hexdigest() if token else None
     ha = secret("HA_TOKEN_FILE")
     Handler.ha_sha = hashlib.sha256(ha.encode()).hexdigest() if ha else None

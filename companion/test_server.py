@@ -337,6 +337,19 @@ class SetPasswordCli(unittest.TestCase):
         self.assertTrue(server.Auth(Path(d)).login("correct horse"))
         self.assertEqual(oct(os.stat(Path(d) / "parent_password").st_mode & 0o777), "0o600")
 
+class SilentLauncher(unittest.TestCase):
+    def test_alerts_only_when_the_screen_is_on_and_reports_stopped(self):
+        on = {"connected": True, "on": True}
+        now = 10_000
+        self.assertTrue(server.silent_due(on, now - server.SILENT_S - 1, now, False))
+        self.assertTrue(server.silent_due(on, None, now, False))
+        self.assertFalse(server.silent_due(on, now - 60, now, False))                    # reporting
+        self.assertFalse(server.silent_due(on, now - server.SILENT_S - 1, now, True))    # already said
+        self.assertFalse(server.silent_due({"connected": True, "on": False}, None, now, False))   # standby
+        self.assertFalse(server.silent_due({"connected": True, "on": None}, None, now, False))    # not known
+        self.assertFalse(server.silent_due({"connected": False, "on": True}, None, now, False))
+        self.assertFalse(server.silent_due(None, None, now, False))                       # no remote
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -641,6 +641,9 @@ public class FamilyGuardService extends AccessibilityService {
     }
 
     private void cover(String pkg, String why) {
+        // A window event from the app can arrive after our PIN screen's own, leaving the app "in front" here while
+        // the PIN screen already covers it; each tick then stacked another cover on it.
+        if (FamilyPinActivity.showingFor(pkg)) return;
         Log.i(TAG, "cover " + pkg + " " + frontClass + " (" + why + ")");
         hideWarning();
         startActivity(FamilyPinActivity.forCover(this, pkg));

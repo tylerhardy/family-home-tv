@@ -212,4 +212,13 @@ final class FamilyPolicy {
                 && !openApps.contains(pkg)
                 && freeApps.contains(pkg) && freeNow(now);
     }
+
+    /**
+     * Whether a correct PIN over a cover should start the covered app again: always for an ordinary app, which may
+     * have closed its own screen under the cover; never for our own screens, or for the TV app, whose launch intent
+     * can switch the input.
+     */
+    static boolean reopensAfterPin(String pkg, String own, String tvApp) {
+        return pkg != null && !pkg.equals(own) && !pkg.equals(tvApp);
+    }
 }

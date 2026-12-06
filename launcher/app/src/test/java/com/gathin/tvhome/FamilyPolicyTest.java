@@ -312,4 +312,13 @@ public class FamilyPolicyTest {
         assertEquals("locked", p.reason(KIDS, at("2026-12-02T12:00:00")));
         assertEquals(null, p.reason(HOME, at("2026-12-02T12:00:00")));
     }
+
+    @Test
+    public void aPinOverACoverReopensOrdinaryAppsOnly() {
+        String own = "com.gathin.tvhome", tv = "com.tcl.tv";
+        assertTrue(FamilyPolicy.reopensAfterPin("com.example.video", own, tv));
+        assertFalse(FamilyPolicy.reopensAfterPin(own, own, tv));
+        assertFalse(FamilyPolicy.reopensAfterPin(tv, own, tv));
+        assertFalse(FamilyPolicy.reopensAfterPin(null, own, tv));
+    }
 }

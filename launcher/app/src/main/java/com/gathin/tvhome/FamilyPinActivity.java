@@ -43,6 +43,24 @@ public class FamilyPinActivity extends Activity {
     private FamilyStore store;
     private int mode;
     private String pkg;
+    /** The package a resumed cover or launch PIN screen stands for, so the guard doesn't stack another on it. */
+    private static volatile String showingFor;
+
+    static boolean showingFor(String p) {
+        return p != null && p.equals(showingFor);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        showingFor = (mode == MODE_COVER || mode == MODE_LAUNCH) ? pkg : null;
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        showingFor = null;
+    }
     private Intent target;
     private final StringBuilder entry = new StringBuilder();
     /** MODE_SET: the first entry, waiting for the confirmation. */
@@ -517,7 +535,7 @@ public class FamilyPinActivity extends Activity {
      * whose launch intent can switch the input.
      */
     private void reopen() {
-        if (pkg == null || getPackageName().equals(pkg) || FamilyTileActivity.TV_APP.equals(pkg)) return;
+        if (!FamilyPolicy.reopensAfterPin(pkg, getPackageName(), FamilyTileActivity.TV_APP)) return;
         Intent open = OpenOnStart.intent(getPackageManager(), pkg);
         if (open == null) return;
         try {
