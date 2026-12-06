@@ -93,6 +93,7 @@ DEFAULTS = {
                                   # null until the TV sends them
     "limits": None,               # daily limits: {package: minutes a day}; null until the TV sends them
     "bed_on": True,               # bedtime: every night from bed_start to bed_end everything asks for the PIN
+    "bed_dim": True,              # the screen dims over the five minutes before bedtime
     "bed_start": "00:00",         # start equal to end: no bedtime set
     "bed_end": "00:00",
     "bed_skip": None,             # YYYY-MM-DD, the night (by its start date) bedtime is skipped
@@ -393,14 +394,17 @@ class Asks:
         if self.cur and self.cur["state"] in ("pending", "allowed") and t - self.cur["seen"] > ASK_STALE:
             self.cur["state"] = "expired"
 
-    def register(self, rid, pkg, label, asked, t):
-        """The TV's PIN screen is open (asked=False) or the child pressed Ask a parent (asked=True).
-        True when Discord should hear about it."""
+    def register(self, rid, pkg, label, asked, t, reason=None):
+        """The TV's PIN screen is open (asked=False) or the child pressed Ask a parent (asked=True), with the reason
+        they picked. True when Discord should hear about it."""
         self.expire(t)
         if not self.cur or self.cur["id"] != rid:
-            self.cur = {"id": rid, "pkg": pkg, "label": label, "at": t, "seen": t, "asked": False, "state": "pending"}
+            self.cur = {"id": rid, "pkg": pkg, "label": label, "at": t, "seen": t, "asked": False, "state": "pending",
+                        "reason": None}
         c = self.cur
         c["seen"] = t
+        if asked and reason:
+            c["reason"] = reason
         if not asked or c["asked"] or c["state"] != "pending":
             return False
         c["asked"] = True
@@ -436,7 +440,7 @@ class Asks:
         if not self.cur or self.cur["state"] != "pending":
             return None
         c = self.cur
-        return {"id": c["id"], "pkg": c["pkg"], "label": c["label"], "asked": c["asked"],
+        return {"id": c["id"], "pkg": c["pkg"], "label": c["label"], "asked": c["asked"], "reason": c.get("reason"),
                 "at": dt.datetime.fromtimestamp(c["at"], dt.timezone.utc).isoformat(timespec="seconds")}
 
 
@@ -593,6 +597,7 @@ def validate(s):
         limits = dict(limits)
     out["limits"] = limits
     out["bed_on"] = bool(s.get("bed_on", True))
+    out["bed_dim"] = bool(s.get("bed_dim", True))
     for k in ("bed_start", "bed_end"):
         v = s.get(k, DEFAULTS[k])
         if not isinstance(v, str) or not HHMM.match(v):
@@ -1160,14 +1165,16 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(rid, str) or not ASK_ID.match(rid) or not PKG.match(pkg):
                     raise ValueError("id and pkg are required")
                 label = str(data.get("label") or pkg)[:80]
+                reason = short(data.get("reason"), 60) if isinstance(data.get("reason"), str) else None
                 with LOCK:
                     was = self.asks.cur and self.asks.cur["id"] == rid and self.asks.cur["asked"]
-                    ping = self.asks.register(rid, pkg, label, bool(data.get("asked")), time.time())
+                    ping = self.asks.register(rid, pkg, label, bool(data.get("asked")), time.time(), reason)
                     if data.get("asked") and not was:
-                        self.activity.add("asked", label=label)
+                        self.activity.add("asked", label=label, **({"reason": reason} if reason else {}))
                 if ping:
-                    self.notifier.send("ask", "The TV is asking for a parent", f"{label}: allow it or not on the page.",
-                                       priority=4, tags=("tv",))
+                    why = f" ({reason})" if reason else ""
+                    self.notifier.send("ask", "The TV is asking for a parent",
+                                       f"{label}{why}: allow it or not on the page.", priority=4, tags=("tv",))
                 return self.send(200, {"ok": True})
             if path == "/tv/settings":
                 if not self.tv_ok():

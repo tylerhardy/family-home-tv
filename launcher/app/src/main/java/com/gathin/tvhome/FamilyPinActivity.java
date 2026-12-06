@@ -75,6 +75,10 @@ public class FamilyPinActivity extends Activity {
     private String askId;
     /** The child pressed Ask a parent for askId. */
     private boolean asked;
+    /** Why, as the child picked it; null until they ask. */
+    private String reason;
+    /** What a child can say when asking: short, and none of them a promise the page has to check. */
+    static final String[] REASONS = {"My homework is done", "My chores are done", "To watch with a grown-up", "Just asking"};
     private final Runnable pollTask = this::pollAsk;
     /** While this screen is up, the TV asks the server every few seconds, so free time or an unlock started on the
      *  phone a moment ago opens the app without waiting for the gatekeeper's 15-second sync. */
@@ -298,7 +302,7 @@ public class FamilyPinActivity extends Activity {
             askButton.setText("Asking…");
         }
         asker.execute(() -> {
-            int code = FamilyCompanion.ask(this, id, forPkg, label, ask);
+            int code = FamilyCompanion.ask(this, id, forPkg, label, ask, reason);
             runOnUiThread(() -> {
                 if (!id.equals(askId)) return;
                 if (code == 200) {
@@ -316,9 +320,16 @@ public class FamilyPinActivity extends Activity {
         });
     }
 
+    /** Ask a parent: the child says why first, from a short list, so the phone shows more than the app's name. */
     private void startAsk() {
         if (!canAsk() || asked) return;
-        register(true);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Why are you asking?")
+                .setItems(REASONS, (dlg, which) -> {
+                    reason = REASONS[which];
+                    if (canAsk() && !asked) register(true);
+                })
+                .show();
     }
 
     private void pollAsk() {

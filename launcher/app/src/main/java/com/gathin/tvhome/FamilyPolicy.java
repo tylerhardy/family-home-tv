@@ -268,6 +268,22 @@ final class FamilyPolicy {
         return pkg != null && !pkg.equals(own) && !pkg.equals(tvApp);
     }
 
+    /** Usage and limit keys for an input tile: this, then the tile's key ("tvinput.xbox"). A package name can't
+     *  collide: no app is published under it. */
+    static final String INPUT_KEY = "tvinput.";
+
+    /** Minutes of wind-down before bedtime. */
+    static final int WIND_DOWN_MINUTES = 5;
+
+    /**
+     * How dark the wind-down dimmer is with this many minutes to bedtime (rounded up, as bedtimeMinutesAway gives
+     * them): 0 outside the last five minutes, then from 0.15 at five minutes to 0.55 at one.
+     */
+    static float windDownAlpha(long minutesAway) {
+        if (minutesAway < 1 || minutesAway > WIND_DOWN_MINUTES) return 0f;
+        return 0.15f + 0.10f * (WIND_DOWN_MINUTES - minutesAway);
+    }
+
     /** "25 min left", "1 h 10 min left", or "Time's up". */
     static String timeLeftText(long secs) {
         if (secs <= 0) return "Time's up";

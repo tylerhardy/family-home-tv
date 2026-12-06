@@ -389,5 +389,14 @@ class WeekendHours(unittest.TestCase):
                 server.validate({"limit_extra": bad})
 
 
+
+class AskReason(unittest.TestCase):
+    def test_reason_kept_with_the_ask(self):
+        a = server.Asks()
+        self.assertFalse(a.register("abcdefgh-1", "com.example.video", "Video", False, 1000))
+        self.assertTrue(a.register("abcdefgh-1", "com.example.video", "Video", True, 1001, "My homework is done"))
+        self.assertEqual(a.public(1002)["reason"], "My homework is done")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -29,7 +29,7 @@ final class FamilyStore {
             LOCKED_INPUTS = "locked_inputs", INPUTS = "inputs", LIMITS = "daily_limits", USAGE = "usage",
             USAGE_DAY = "usage_day", BED_START = "bed_start", BED_END = "bed_end", BED_ON = "bed_on", BED_SKIP = "bed_skip",
             WINDOW_WE_START = "window_we_start", WINDOW_WE_END = "window_we_end", BED_WE_START = "bed_we_start", BED_WE_END = "bed_we_end",
-            EXTRA = "limit_extra", EXTRA_DAY = "limit_extra_day";
+            EXTRA = "limit_extra", EXTRA_DAY = "limit_extra_day", BED_DIM = "bed_dim";
 
     private final Context ctx;
     private final SharedPreferences prefs;
@@ -227,6 +227,11 @@ final class FamilyStore {
     }
 
     boolean bedOn() { return prefs.getBoolean(BED_ON, true); }
+
+    /** The wind-down: the screen dims over the last minutes before bedtime. */
+    boolean bedDim() { return prefs.getBoolean(BED_DIM, true); }
+
+    void setBedDim(boolean on) { prefs.edit().putBoolean(BED_DIM, on).apply(); FamilyCompanion.localChange(ctx); }
 
     void setBedOn(boolean on) { prefs.edit().putBoolean(BED_ON, on).apply(); FamilyCompanion.localChange(ctx); }
 

@@ -26,9 +26,10 @@
 - **Bedtime.** Every night, everything asks for the PIN until morning, the game consoles too. Weekend nights and
   weekend free time can have their own hours.
 - **Daily limits** per app: an hour of YouTube a day, say. The tile shows what is left; when it is used up, the app
-  asks for the PIN, and a parent can give 15 or 30 more minutes from the phone.
+  asks for the PIN, and a parent can give 15 or 30 more minutes from the phone. Game consoles on an input can have
+  a limit of their own.
 - **Input tiles** for a console, a PC or game streaming, each with or without the PIN.
-- **Ask a parent.** A child on the PIN screen can send a request to your phone, and you allow it from there
+- **Ask a parent.** A child on the PIN screen can send a request, with a reason, to your phone, and you allow it from there
   without typing the PIN in front of them. Alerts arrive through [ntfy](https://ntfy.sh) or Discord, with a
   weekly summary of screen time on Sunday evenings.
 - **Home Assistant** (optional): sensors for what is on and today's screen time, a Lock switch, and free time or a

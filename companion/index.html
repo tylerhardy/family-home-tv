@@ -239,6 +239,8 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
     <div class="row" id="bed-skip-row"><span id="bed-skip-text"></span><button id="bed-skip"></button></div>
     <div class="times"><label for="bed_start">From</label><input type="time" id="bed_start" step="900">
       <label for="bed_end">to</label><input type="time" id="bed_end" step="900"></div>
+    <div class="row"><span>Dim the screen before bedtime<br><span class="sub">Darker each minute over the last five</span></span>
+      <button class="switch" id="bed_dim" role="switch" aria-checked="true" aria-label="Dim the screen before bedtime"></button></div>
     <div class="row"><span>Other hours on Friday and Saturday nights</span>
       <button class="switch" id="we-bed" role="switch" aria-checked="false" aria-label="Weekend bedtime hours"></button></div>
     <div class="times" id="we-bed-times"><label for="bed_we_start">From</label><input type="time" id="bed_we_start" step="900">
@@ -419,7 +421,10 @@ const LIMIT_CHOICES = [15, 30, 45, 60, 90, 120, 180];
 const hm = m => m < 60 ? m + " min" : Math.floor(m / 60) + " h" + (m % 60 ? " " + (m % 60) + " min" : "");
 function renderLimits(s, tv) {
   const box = $("limits"); box.replaceChildren();
-  const list = tv.apps.filter(a => !a.always);
+  // Input tiles pointed at an input count on their own, as "tvinput.<tile>"; Live TV stays with the TV app.
+  const tiles = (tv.tiles || []).filter(t => s.inputs && s.inputs[t.key] && s.inputs[t.key].input)
+    .map(t => ({pkg: "tvinput." + t.key, label: t.label}));
+  const list = tv.apps.filter(a => !a.always).concat(tiles);
   if (s.limits == null || !list.length) {
     box.innerHTML = '<div class="sub">Appears once the TV runs a launcher with daily limits and has connected.</div>'; return;
   }
@@ -462,12 +467,13 @@ function renderBedtime(s) {
   $("bed-sub").textContent = !set ? "no hours set" : `${fmt12(s.bed_start)} to ${fmt12(s.bed_end)}, ` +
     (s.bed_weekend ? "school nights" + weekendText(s.bed_weekend, "Fri and Sat nights") : "every night");
   renderWeekend("we-bed", "we-bed-times", "bed_we_start", "bed_we_end", s.bed_weekend);
+  $("bed_dim").setAttribute("aria-checked", s.bed_dim !== false);
   $("bed_start").value = s.bed_start; $("bed_end").value = s.bed_end;
   const today = localDate(new Date()), skipping = s.bed_skip && s.bed_skip >= today;
   $("bed-skip-row").hidden = !s.bed_on || !set;
   $("bed-skip-text").textContent = skipping ? `Skipping ${day(s.bed_skip)}` : `Next: ${day(nextBed(s))}`;
   $("bed-skip").textContent = skipping ? "Undo" : "Skip it";
-  for (const id of ["bed_on", "bed_start", "bed_end", "bed-skip", "we-bed", "bed_we_start", "bed_we_end"]) $(id).disabled = !ready;
+  for (const id of ["bed_on", "bed_dim", "bed_start", "bed_end", "bed-skip", "we-bed", "bed_we_start", "bed_we_end"]) $(id).disabled = !ready;
   $("bed-note").textContent = ready ? "At bedtime everything asks for the PIN, as with Lock the TV. The TV warns before it starts."
     : "Appears once the TV runs a launcher with bedtime and has connected.";
 }
@@ -516,7 +522,7 @@ function render() {
   $("ask").hidden = !ask; $("ask-count").hidden = !ask;
   if (ask) {
     $("h-ask").textContent = ask.asked ? "Asking for you" : "Waiting for the PIN";
-    $("ask-app").textContent = "Open " + ask.label + "?";
+    $("ask-app").textContent = "Open " + ask.label + "?" + (ask.reason ? " “" + ask.reason + "”" : "");
     $("ask-when").textContent = (ask.asked ? "Asked at " : "On screen since ") + clock(ask.at) + " · Allow works for this visit only";
   }
   const looks = tv.looks.length ? tv.looks : (s.look ? [s.look] : []);
@@ -584,7 +590,7 @@ function logText(e) {
     case "msg": return "Message: “" + e.text + "”";
     case "allow": return "Allowed " + (e.label || "an app") + " from the phone";
     case "deny": return "Said not now to " + (e.label || "an app");
-    case "asked": return "Asked for a parent: " + (e.label || "an app");
+    case "asked": return "Asked for a parent: " + (e.label || "an app") + (e.reason ? " (“" + e.reason + "”)" : "");
     case "unlock": return "Opened " + (e.label || "an app") + " with the PIN";
     case "parent": return "Parent area opened with the PIN";
     case "lockout": return "Wrong PIN too often: locked for " + (e.minutes || "a few") + " min";
@@ -757,6 +763,7 @@ $("skip").onclick = () => {
   else { const d = nextStart(s); change(x => x.window_skip = d, "Skipping " + day(d)); }
 };
 $("bed_on").onclick = () => change(s => s.bed_on = !s.bed_on, doc.settings.bed_on ? "Bedtime off" : "Bedtime on");
+$("bed_dim").onclick = () => change(s => s.bed_dim = s.bed_dim === false, doc.settings.bed_dim === false ? "Wind-down on" : "Wind-down off");
 $("bed-skip").onclick = () => {
   const today = localDate(new Date()), s = doc.settings;
   if (s.bed_skip && s.bed_skip >= today) change(x => x.bed_skip = null, "Skip undone");

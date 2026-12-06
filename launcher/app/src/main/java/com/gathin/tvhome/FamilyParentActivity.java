@@ -272,6 +272,11 @@ public class FamilyParentActivity extends Activity {
         row("Start later (" + start.plusMinutes(15).format(CLOCK) + ")", () -> setBed(start.plusMinutes(15), end));
         row("End earlier (" + end.minusMinutes(15).format(CLOCK) + ")", () -> setBed(start, end.minusMinutes(15)));
         row("End later (" + end.plusMinutes(15).format(CLOCK) + ")", () -> setBed(start, end.plusMinutes(15)));
+        boolean dim = store.bedDim();
+        row("Dim the screen before bedtime: " + (dim ? "on" : "off"), () -> {
+            store.setBedDim(!dim);
+            render();
+        });
         weekendRows("Friday and Saturday nights", start, end, 15, store.bedWeekendStart(), store.bedWeekendEnd(),
                 store::setBedWeekend);
         row("No bedtime (clear the hours)", () -> setBed(LocalTime.MIDNIGHT, LocalTime.MIDNIGHT));
@@ -338,6 +343,23 @@ public class FamilyParentActivity extends Activity {
                 store.setLimit(pkg, next);
                 render();
                 focusRow(pkg);
+            });
+        }
+        java.util.Map<String, String> inputs = store.inputs();
+        for (String[] t : FamilyTileActivity.INPUT_TILES) {
+            if (inputs.get(t[0]) == null) continue;
+            String key = FamilyPolicy.INPUT_KEY + t[0];
+            Integer limit = limits.get(key);
+            Long sec = used.get(key);
+            long u = sec == null ? 0 : sec / 60;
+            row(FamilyTileActivity.label(this, t[0]) + ": " + (limit == null ? "no limit"
+                    : hm(limit) + " a day  (" + (u >= limit ? "used up today" : hm(u) + " used today") + ")"), () -> {
+                int now = limit == null ? 0 : limit, next = LIMIT_CHOICES[0];
+                for (int i = 0; i < LIMIT_CHOICES.length; i++) {
+                    if (LIMIT_CHOICES[i] == now) next = LIMIT_CHOICES[(i + 1) % LIMIT_CHOICES.length];
+                }
+                store.setLimit(key, next);
+                render();
             });
         }
         note("When an app's time for the day is used up, it asks for the PIN, even an Always open app. The time counts "

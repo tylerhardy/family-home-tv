@@ -365,4 +365,13 @@ public class FamilyPolicyTest {
         assertEquals("1 h left", FamilyPolicy.timeLeftText(3600));
         assertEquals("1 h 10 min left", FamilyPolicy.timeLeftText(70 * 60));
     }
+
+    @Test
+    public void windDownDarkensOverTheLastFiveMinutes() {
+        assertEquals(0f, FamilyPolicy.windDownAlpha(-1), 0f);
+        assertEquals(0f, FamilyPolicy.windDownAlpha(6), 0f);
+        assertEquals(0.15f, FamilyPolicy.windDownAlpha(5), 0.001f);
+        assertEquals(0.55f, FamilyPolicy.windDownAlpha(1), 0.001f);
+        assertEquals(0f, FamilyPolicy.windDownAlpha(0), 0f);
+    }
 }

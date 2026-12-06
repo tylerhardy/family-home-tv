@@ -15,6 +15,7 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.widget.TextView;
@@ -56,6 +57,8 @@ public class FamilyGuardService extends AccessibilityService {
     /** Bedtime was on at the last check: its start ends every PIN unlock, as Lock now does. */
     private boolean wasBedtime;
     private TextView warning;
+    /** The wind-down dimmer before bedtime, while it is up. */
+    private View dimmer;
     private final Runnable hideTask = this::hideWarning;
     private boolean inputUnreadableLogged;
     /** TCL Channel's player showed during this TV app visit: input 21 is its streams, not a cast or no input. */
@@ -83,6 +86,7 @@ public class FamilyGuardService extends AccessibilityService {
             reportStatus();
             holdVolume();
             checkSleep();
+            windDown();
             handler.postDelayed(this, TICK_MS);
         }
     };
@@ -366,7 +370,10 @@ public class FamilyGuardService extends AccessibilityService {
             return "Home";
         }
         if (GOOGLE_TV_HOME.equals(pkg)) return "Google TV home";
-        if (FamilyTileActivity.TV_APP.equals(pkg)) return "Live TV or an input";
+        if (FamilyTileActivity.TV_APP.equals(pkg)) {
+            String in = inputKey();
+            return in != null ? label(in) : "Live TV or an input";
+        }
         try {
             android.content.pm.PackageManager pm = getPackageManager();
             return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)));
@@ -586,6 +593,10 @@ public class FamilyGuardService extends AccessibilityService {
             }
         }
         String pkg = frontPkg != null && frontPkg.equals(visitPkg) && screenOn() ? frontPkg : null;
+        if (FamilyTileActivity.TV_APP.equals(pkg)) {
+            String in = inputKey();
+            if (in != null) pkg = in;   // an input with a tile counts on its own; Live TV stays the TV app's
+        }
         if (pkg == null ? countPkg != null : !pkg.equals(countPkg)) {
             countPkg = pkg;
             countSince = now;
@@ -605,7 +616,12 @@ public class FamilyGuardService extends AccessibilityService {
             cover(tv, why + (policy.locked ? " (locked)" : " (bedtime)"));
             return;
         }
-        warnBedtime(store, policy, ZonedDateTime.now());
+        String in = inputKey();
+        if (in != null && policy.overLimit(in)) {
+            cover(tv, why + " (limit " + in + ")");
+            return;
+        }
+        if (!warnBedtime(store, policy, ZonedDateTime.now()) && in != null) warnLimit(store, policy, in);
         Boolean open = inputOpen(store);
         if (Boolean.TRUE.equals(open)) return;
         // Unreadable: trust an input tile opened this visit rather than cover a game console.
@@ -618,6 +634,16 @@ public class FamilyGuardService extends AccessibilityService {
      * the hardware device id: HDMI 15-18 and the tuner 2. Everything without hardware reads 21: TCL Channel, AirPlay
      * and no input at all, so 21 counts as Live TV only once TCL Channel's own player has shown in this visit.
      */
+    /** The usage and limit key of the input tile on screen ("tvinput.xbox"), or null for Live TV or no tile. */
+    private String inputKey() {
+        String id = currentDeviceId();
+        if (id == null) return null;
+        for (java.util.Map.Entry<String, String> e : new FamilyStore(this).inputs().entrySet()) {
+            if (("HW" + id).equals(e.getValue())) return FamilyPolicy.INPUT_KEY + e.getKey();
+        }
+        return null;
+    }
+
     private Boolean inputOpen(FamilyStore store) {
         String id = currentDeviceId();
         if (id == null) return null;
@@ -709,6 +735,9 @@ public class FamilyGuardService extends AccessibilityService {
     }
 
     private String label(String pkg) {
+        if (pkg.startsWith(FamilyPolicy.INPUT_KEY)) {
+            return FamilyTileActivity.label(this, pkg.substring(FamilyPolicy.INPUT_KEY.length()));
+        }
         try {
             android.content.pm.PackageManager pm = getPackageManager();
             return String.valueOf(pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)));
@@ -769,6 +798,47 @@ public class FamilyGuardService extends AccessibilityService {
         } catch (RuntimeException e) {
             Log.w(TAG, "no chime: " + e);
         }
+    }
+
+    /**
+     * The last minutes before bedtime dim the screen a little more each minute, so the end doesn't come as a
+     * surprise; bedtime's own cover then takes over. Off when the parent turned it off or no bedtime is near.
+     */
+    private void windDown() {
+        FamilyStore store = new FamilyStore(this);
+        float alpha = store.bedDim() && screenOn()
+                ? FamilyPolicy.windDownAlpha(store.policy().bedtimeMinutesAway(ZonedDateTime.now())) : 0f;
+        WindowManager wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        if (alpha <= 0f) {
+            if (dimmer != null) {
+                try {
+                    wm.removeView(dimmer);
+                } catch (RuntimeException ignored) {
+                }
+                dimmer = null;
+                Log.i(TAG, "wind-down off");
+            }
+            return;
+        }
+        if (dimmer == null) {
+            View v = new View(this);
+            v.setBackgroundColor(Color.BLACK);
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT);
+            try {
+                wm.addView(v, lp);
+                dimmer = v;
+                Log.i(TAG, "wind-down on");
+            } catch (RuntimeException e) {
+                Log.w(TAG, "wind-down not shown: " + e);
+                return;
+            }
+        }
+        dimmer.setAlpha(alpha);
     }
 
     private void hideWarning() {

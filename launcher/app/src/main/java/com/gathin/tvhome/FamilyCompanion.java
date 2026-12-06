@@ -293,11 +293,12 @@ final class FamilyCompanion {
 
     /** A PIN screen is open (asked false), or the child pressed Ask a parent (asked true, which pings the parent).
      *  Blocking: call it off the main thread. The HTTP code, or -1. */
-    static int ask(Context ctx, String id, String pkg, String label, boolean asked) {
+    static int ask(Context ctx, String id, String pkg, String label, boolean asked, String reason) {
         SharedPreferences p = prefs(ctx);
         try {
             return call(p.getString(URL_KEY, "") + "/tv/ask", "PUT", p.getString(TOKEN, ""),
-                    new JSONObject().put("id", id).put("pkg", pkg).put("label", label).put("asked", asked)).code;
+                    new JSONObject().put("id", id).put("pkg", pkg).put("label", label).put("asked", asked)
+                            .put("reason", reason == null ? JSONObject.NULL : reason)).code;
         } catch (Exception e) {
             Log.w(TAG, "ask failed: " + e);
             return -1;
@@ -384,6 +385,7 @@ final class FamilyCompanion {
         for (Map.Entry<String, Integer> e : store.limits().entrySet()) limits.put(e.getKey(), e.getValue());
         s.put("limits", limits);
         s.put("bed_on", store.bedOn());
+        s.put("bed_dim", store.bedDim());
         s.put("bed_start", store.bedStart().toString());
         s.put("bed_end", store.bedEnd().toString());
         LocalDate bedSkip = store.bedSkip();
@@ -479,6 +481,7 @@ final class FamilyCompanion {
                 if (!want.equals(store.limits())) store.setLimits(want);
             }
             if (s.has("bed_on") && s.getBoolean("bed_on") != store.bedOn()) store.setBedOn(s.getBoolean("bed_on"));
+            if (s.has("bed_dim") && s.getBoolean("bed_dim") != store.bedDim()) store.setBedDim(s.getBoolean("bed_dim"));
             if (s.has("bed_start") && s.has("bed_end")) {
                 LocalTime bs = LocalTime.parse(s.getString("bed_start")), be = LocalTime.parse(s.getString("bed_end"));
                 if (!bs.equals(store.bedStart()) || !be.equals(store.bedEnd())) store.setBedtime(bs, be);

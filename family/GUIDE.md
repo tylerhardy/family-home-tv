@@ -24,13 +24,16 @@ here is in the **Parent** tile on the TV, behind the PIN, and on the parent page
 - **Lock TV now** puts everything behind the PIN, Open apps and the inputs too, until you unlock it.
 - **Bedtime** does the same every night, from the hours you set until morning, with warnings before it starts. Any
   PIN unlock from before bedtime ends when it starts. **Skip the next bedtime** lets one night run late, and
-  **Friday and Saturday nights** can have later hours of their own.
+  **Friday and Saturday nights** can have later hours of their own. Over the last five minutes the screen dims a
+  little more each minute (**Dim the screen before bedtime** turns that off).
 - **Daily limits** give an app a number of minutes a day, counted while it is on screen. The TV warns before they
   run out; after that, the app asks for the PIN until midnight, even an Open app. Typing the PIN lets it run on
-  for that visit. An app with a limit shows what is left on its Home tile, and **+15** and **+30** on the page give
+  for that visit. An input tile (a console, say) can have a limit too, counted while that input is on screen. An app
+  with a limit shows what is left on its Home tile, and **+15** and **+30** on the page give
   more for today only, which opens the app again if it was covered.
-- **Ask a parent**: on the PIN screen, a child can press it instead of guessing. The request appears on the parent
-  page, and you allow it from your phone. With alerts set up (ntfy or Discord, see `companion/README.md`), your
+- **Ask a parent**: on the PIN screen, a child can press it instead of guessing, and picks why: homework done, chores
+  done, to watch with a grown-up, or just asking. The request and the reason appear on the parent page, and you
+  allow it from your phone. With alerts set up (ntfy or Discord, see `companion/README.md`), your
   phone buzzes too, and again if someone types the wrong PIN too often. On Sunday evenings the same channel gets
   a summary of the week: screen time, the top apps and the busiest day.
   If the TV is on but the launcher stops reporting (a firmware update can turn it off), the same channel says so.
