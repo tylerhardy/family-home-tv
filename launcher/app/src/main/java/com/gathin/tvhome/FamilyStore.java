@@ -29,7 +29,7 @@ final class FamilyStore {
             LOCKED_INPUTS = "locked_inputs", INPUTS = "inputs", LIMITS = "daily_limits", USAGE = "usage",
             USAGE_DAY = "usage_day", BED_START = "bed_start", BED_END = "bed_end", BED_ON = "bed_on", BED_SKIP = "bed_skip",
             WINDOW_WE_START = "window_we_start", WINDOW_WE_END = "window_we_end", BED_WE_START = "bed_we_start", BED_WE_END = "bed_we_end",
-            EXTRA = "limit_extra", EXTRA_DAY = "limit_extra_day", BED_DIM = "bed_dim",
+            EXTRA = "limit_extra", EXTRA_DAY = "limit_extra_day", BED_DIM = "bed_dim", BED_OFF = "bed_off",
             PROFILES = "profiles", PROFILE_NOW = "profile_now";
     /** The settings each child's profile holds its own copy of, stored as "key@id". Everything else is shared. */
     static final String[] PROFILE_RULES = {LIMITS, EXTRA, EXTRA_DAY, BED_START, BED_END, BED_WE_START, BED_WE_END,
@@ -71,6 +71,33 @@ final class FamilyStore {
 
     /** The children's profiles, id to name, in the order they were added; empty means one profile, the household. */
     Map<String, String> profiles() { return profilesIn(prefs); }
+
+    /** Children's pictures; the page's AVATARS and server.py's are the same list in the same order. */
+    static final String[] AVATARS = {"🦊", "🐼", "🦁", "🐸", "🐙", "🦄", "🐯", "🐧"};
+
+    /** The picture chosen for this child, or null for the one avatarFor picks. */
+    String avatarChosen(String id) { return prefs.getString("avatar@" + id, null); }
+
+    /** The child's picture: the one chosen, or one picked from the id (the page does the same sum). */
+    String avatar(String id) {
+        String a = avatarChosen(id);
+        return a != null ? a : avatarFor(id);
+    }
+
+    static String avatarFor(String id) {
+        int n = 0;
+        for (int i = 0; i < id.length(); i++) n += id.charAt(i);
+        return AVATARS[n % AVATARS.length];
+    }
+
+    void setAvatar(String id, String avatar) {
+        if (avatar != null && !java.util.Arrays.asList(AVATARS).contains(avatar)) return;
+        String now = avatarChosen(id);
+        if (avatar == null ? now == null : avatar.equals(now)) return;
+        if (avatar == null) prefs.edit().remove("avatar@" + id).apply();
+        else prefs.edit().putString("avatar@" + id, avatar).apply();
+        FamilyCompanion.localChange(ctx);
+    }
 
     private static Map<String, String> profilesIn(SharedPreferences prefs) {
         Map<String, String> out = new LinkedHashMap<>();
@@ -177,7 +204,7 @@ final class FamilyStore {
         if (all.remove(id) == null) return;
         SharedPreferences.Editor e = prefs.edit();
         for (String key : PROFILE_RULES) e.remove(key + "@" + id);
-        e.remove(USAGE + "@" + id).remove(USAGE_DAY + "@" + id);
+        e.remove(USAGE + "@" + id).remove(USAGE_DAY + "@" + id).remove("avatar@" + id);
         if (id.equals(prefs.getString(PROFILE_NOW, null))) e.remove(PROFILE_NOW);
         e.apply();
         saveProfiles(all);
@@ -194,6 +221,12 @@ final class FamilyStore {
 
     void setPin(String pin) {
         prefs.edit().putString(PIN_HASH, FamilyPin.hash(pin)).putInt(PIN_LENGTH, pin.length())
+                .putInt(ATTEMPTS, 0).putLong(LOCKED_AT, 0).putInt(LOCKOUTS, 0).apply();
+    }
+
+    /** A new PIN from the parent page, already hashed there (FamilyPin.validHash); clears any lockout. */
+    void setPinHash(String stored, int length) {
+        prefs.edit().putString(PIN_HASH, stored).putInt(PIN_LENGTH, length)
                 .putInt(ATTEMPTS, 0).putLong(LOCKED_AT, 0).putInt(LOCKOUTS, 0).apply();
     }
 
@@ -378,6 +411,14 @@ final class FamilyStore {
     boolean bedDim() { return prefs.getBoolean(BED_DIM, true); }
 
     void setBedDim(boolean on) { prefs.edit().putBoolean(BED_DIM, on).apply(); FamilyCompanion.localChange(ctx); }
+
+    /** Minutes after bedtime starts that the TV turns itself off (through the sleep timer); 0 for never. */
+    int bedOff() { return prefs.getInt(BED_OFF, 0); }
+
+    void setBedOff(int minutes) {
+        prefs.edit().putInt(BED_OFF, Math.max(0, Math.min(minutes, 240))).apply();
+        FamilyCompanion.localChange(ctx);
+    }
 
     void setBedOn(boolean on) { prefs.edit().putBoolean(BED_ON, on).apply(); FamilyCompanion.localChange(ctx); }
 

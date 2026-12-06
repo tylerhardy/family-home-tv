@@ -72,10 +72,11 @@ public class FamilyWhoActivity extends Activity {
         int width = Math.min(200, 880 / (profiles.size() + 1) - 24), size = profiles.size() <= 3 ? 26 : 20;
         Button focus = null;
         for (Map.Entry<String, String> e : profiles.entrySet()) {
-            Button b = choice(row, e.getValue(), e.getKey().equals(now), d, width, size, () -> pick(e.getKey()));
+            Button b = choice(row, store.avatar(e.getKey()) + "\n" + e.getValue(), e.getKey().equals(now), d, width, size,
+                    () -> pick(e.getKey()));
             if (focus == null || e.getKey().equals(now)) focus = b;
         }
-        choice(row, "Everyone", now == null, d, width, size, () -> pick(null));
+        choice(row, "\uD83C\uDFE0\nEveryone", now == null, d, width, size, () -> pick(null));
         TextView note = new TextView(this);
         note.setText("Each name has its own limits, bedtime and app locks. Everyone uses the household's rules.");
         note.setTextColor(0xB3FFFFFF);
@@ -96,14 +97,18 @@ public class FamilyWhoActivity extends Activity {
 
     private Button choice(LinearLayout row, String text, boolean current, float d, int width, int size, Runnable action) {
         Button b = new Button(this);
-        b.setText(current ? text + "  ✓" : text);
+        // A picture on its own first line is drawn twice the size of the name.
+        android.text.SpannableString t = new android.text.SpannableString(current ? text + "  ✓" : text);
+        int nl = text.indexOf('\n');
+        if (nl > 0) t.setSpan(new android.text.style.RelativeSizeSpan(2f), 0, nl, 0);
+        b.setText(t);
         b.setAllCaps(false);
         b.setTextSize(size);
         b.setTextColor(Color.WHITE);
         b.setGravity(Gravity.CENTER);
         b.setBackground(background(d));
         b.setOnClickListener(v -> action.run());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Math.round(width * d), Math.round(120 * d));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Math.round(width * d), Math.round(150 * d));
         lp.leftMargin = lp.rightMargin = Math.round(12 * d);
         row.addView(b, lp);
         return b;

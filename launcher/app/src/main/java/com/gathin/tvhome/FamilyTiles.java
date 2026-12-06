@@ -60,13 +60,23 @@ final class FamilyTiles {
         bindTimeLeft(frame, component);
     }
 
-    /** A small pill in the tile's bottom-left corner with what is left of the app's daily limit today. */
+    /**
+     * A small pill in the tile's bottom-left corner: what is left of the app's daily limit today, or on the Who's
+     * watching tile, who is watching now.
+     */
     private static void bindTimeLeft(FrameLayout frame, ComponentName component) {
         android.widget.TextView pill = (android.widget.TextView) frame.getTag(R.id.family_time);
         Context ctx = frame.getContext();
-        long secs = component == null || component.getPackageName().equals(ctx.getPackageName()) ? -1
+        String who = null;
+        if (component != null && component.getClassName().endsWith(".FamilyTileWho")) {
+            FamilyStore st = new FamilyStore(ctx);
+            String now = st.activeProfile();
+            String name = now == null ? null : st.profiles().get(now);
+            who = name == null ? "Everyone" : st.avatar(now) + " " + name;
+        }
+        long secs = who != null || component == null || component.getPackageName().equals(ctx.getPackageName()) ? -1
                 : new FamilyStore(ctx).policy().limitSecondsLeft(component.getPackageName());
-        if (secs < 0) {
+        if (secs < 0 && who == null) {
             if (pill != null) pill.setVisibility(View.GONE);
             return;
         }
@@ -87,7 +97,7 @@ final class FamilyTiles {
             frame.addView(pill, lp);
             frame.setTag(R.id.family_time, pill);
         }
-        pill.setText(FamilyPolicy.timeLeftText(secs));
+        pill.setText(who != null ? who : FamilyPolicy.timeLeftText(secs));
         pill.setVisibility(View.VISIBLE);
     }
 

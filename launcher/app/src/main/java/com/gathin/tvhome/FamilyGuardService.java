@@ -77,6 +77,13 @@ public class FamilyGuardService extends AccessibilityService {
             "com.tcl.ttvs", "com.tcl.UpdatePeripheral", "com.tcl.onlinesupport", "com.tcl.hearaid",
             "com.tcl.autopair", "com.tcl.useragreement", "com.tcl.factory.view", "com.mediatek.network"));
     static final String GOOGLE_TV_HOME = "com.google.android.apps.tv.launcherx";
+    /** Plain Android TV's launcher, home on sets without Google TV (the emulator, older TVs). */
+    static final String ANDROID_TV_HOME = "com.google.android.tvlauncher";
+
+    /** A stock home screen: never covered, it ends a visit like ours (what it opens is checked). */
+    static boolean stockHome(String pkg) {
+        return GOOGLE_TV_HOME.equals(pkg) || ANDROID_TV_HOME.equals(pkg);
+    }
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -111,7 +118,12 @@ public class FamilyGuardService extends AccessibilityService {
                     st.setActiveProfile(null);
                     if (!st.profiles().isEmpty()) handler.postDelayed(() -> FamilyWhoActivity.show(c), 1500);
                 }
-                check("screen on");
+                // What was in front when the screen went off may have closed in the dark without a window event:
+                // ask the active window again (learnFront checks it), as after a restart.
+                frontPkg = null;
+                frontClass = null;
+                handler.postDelayed(FamilyGuardService.this::learnFront, 1_000);
+                handler.postDelayed(FamilyGuardService.this::learnFront, 3_000);   // no-op once one has answered
             }
         }
     };
@@ -152,7 +164,7 @@ public class FamilyGuardService extends AccessibilityService {
 
     /** A page command. Parent-initiated, so an input opens without the PIN. Answers the page with the outcome. */
     private void runCommand(long id, String action, String value) {
-        Log.i(TAG, "command " + action + (value == null ? "" : " " + value));
+        Log.i(TAG, "command " + action + (value == null || "pin".equals(action) ? "" : " " + value));
         android.media.AudioManager am = audio();
         int ui = android.media.AudioManager.FLAG_SHOW_UI;
         try {
@@ -211,6 +223,20 @@ public class FamilyGuardService extends AccessibilityService {
                     }
                     switchTo(want);
                     done(id, true, null);
+                    break;
+                }
+                case "pin": {      // a forgotten PIN reset from the parent page: "length:iterations:salt:hash"
+                    int colon = value == null ? -1 : value.indexOf(':');
+                    int length = colon > 0 ? Integer.parseInt(value.substring(0, colon)) : 0;
+                    String stored = colon > 0 ? value.substring(colon + 1) : null;
+                    if (length < FamilyPin.MIN_LENGTH || length > FamilyPin.MAX_LENGTH || !FamilyPin.validHash(stored)) {
+                        done(id, false, "The TV couldn't read the new PIN");
+                        return;
+                    }
+                    new FamilyStore(this).setPinHash(stored, length);
+                    android.widget.Toast.makeText(this, "The parent PIN was changed from the parent page",
+                            android.widget.Toast.LENGTH_LONG).show();
+                    done(id, true, "The TV has the new PIN");
                     break;
                 }
                 default:
@@ -302,6 +328,18 @@ public class FamilyGuardService extends AccessibilityService {
             statusSoon(1000);
         }
     };
+
+    /** Bedtime just started with the screen on: the sleep timer turns the TV off after the parent's minutes,
+     *  with its usual warnings, unless a parent already set an earlier one. The page shows it and can cancel it. */
+    private void bedOff() {
+        FamilyStore store = new FamilyStore(this);
+        int m = store.bedOff();
+        if (m <= 0 || !screenOn()) return;
+        long at = System.currentTimeMillis() + m * 60_000L, cur = store.sleepAt();
+        if (cur > System.currentTimeMillis() && cur <= at) return;
+        Log.i(TAG, "bedtime: off in " + m + " min");
+        store.setSleepAt(at);
+    }
 
     private String sleepWarned;
 
@@ -400,6 +438,7 @@ public class FamilyGuardService extends AccessibilityService {
             return "Home";
         }
         if (GOOGLE_TV_HOME.equals(pkg)) return "Google TV home";
+        if (ANDROID_TV_HOME.equals(pkg)) return "Android TV home";
         if (FamilyTileActivity.TV_APP.equals(pkg)) {
             String in = inputKey();
             return in != null ? label(in) : "Live TV or an input";
@@ -535,11 +574,11 @@ public class FamilyGuardService extends AccessibilityService {
         String cls = e.getClassName() == null ? null : e.getClassName().toString();
         FamilyStore store = new FamilyStore(this);
         if (store.alwaysOpen().contains(pkg) && !pkg.equals(getPackageName())) return;   // overlays: no visit
-        if (GOOGLE_TV_HOME.equals(pkg)) {
+        if (stockHome(pkg)) {
             // Google TV's launcher routes the remote's app buttons, so it is never covered (that put our PIN, then
             // Google's profile PIN, in front of a free app). Like our Home it ends the visit; what it opens is checked.
             if (visitPkg != null) {
-                Log.i(TAG, "visit to " + visitPkg + " ended by Google TV");
+                Log.i(TAG, "visit to " + visitPkg + " ended by " + pkg);
                 FamilyGate.revoke(visitPkg);
                 FamilyGate.revoke(FamilyTileActivity.TV_APP_INPUT);
             }
@@ -590,7 +629,7 @@ public class FamilyGuardService extends AccessibilityService {
         Log.i(TAG, "in front at start: " + pkg);
         if (TV_PARTS.contains(pkg)) pkg = FamilyTileActivity.TV_APP;
         frontPkg = pkg;
-        if (!pkg.equals(getPackageName()) && !GOOGLE_TV_HOME.equals(pkg)
+        if (!pkg.equals(getPackageName()) && !stockHome(pkg)
                 && !new FamilyStore(this).alwaysOpen().contains(pkg)) {
             visitPkg = pkg;
         }
@@ -604,8 +643,12 @@ public class FamilyGuardService extends AccessibilityService {
         if (bed && !wasBedtime) {
             Log.i(TAG, "bedtime: every unlock ends");
             FamilyGate.revokeAll();
+            bedOff();
         }
         wasBedtime = bed;
+        // Nothing to cover while the screen is off. A window that shows as the set goes into standby (TCL's own
+        // Settings part) was otherwise covered again on every tick all night, and the TV woke to its PIN screen.
+        if (!screenOn()) return;
         String pkg = frontPkg;
         if (pkg == null) return;
         if (pkg.equals(getPackageName())) {
@@ -614,7 +657,7 @@ public class FamilyGuardService extends AccessibilityService {
             }
             return;
         }
-        if (FamilyParentActivity.sessionOpen() || GOOGLE_TV_HOME.equals(pkg)) return;
+        if (FamilyParentActivity.sessionOpen() || stockHome(pkg)) return;
         FamilyStore store = new FamilyStore(this);
         if (store.alwaysOpen().contains(pkg)) return;
         if (FamilyTileActivity.TV_APP.equals(pkg)) {

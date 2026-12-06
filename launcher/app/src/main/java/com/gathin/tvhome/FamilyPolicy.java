@@ -114,6 +114,25 @@ final class FamilyPolicy {
             return null;
         }
 
+        /** When the occurrence under way ends, or null outside one. */
+        LocalDateTime endsAt(ZonedDateTime when) {
+            if (!contains(when)) return null;
+            return closeOf(startDateAt(when));
+        }
+
+        /** When the next occurrence starts, after this instant (a skipped day and a switched-off window count), or null. */
+        LocalDateTime nextStartAt(ZonedDateTime when) {
+            if (!enabled || days.isEmpty()) return null;
+            LocalDateTime now = when.withZoneSameInstant(zone).toLocalDateTime();
+            for (int i = 0; i <= 7; i++) {
+                LocalDate d = now.toLocalDate().plusDays(i);
+                if (!runsOn(d) || d.equals(skip)) continue;
+                LocalDateTime start = d.atTime(startOn(d));
+                if (start.isAfter(now)) return start;
+            }
+            return null;
+        }
+
         /** The start date of the occurrence under way or the next one to come, for "skip the next free time". */
         LocalDate nextStartDate(ZonedDateTime when) {
             if (days.isEmpty()) return null;
@@ -212,6 +231,28 @@ final class FamilyPolicy {
         return "pin";
     }
 
+    /**
+     * For the PIN screen, what a child can wait for: the reason (as {@link #reason}) and, where there is one, the
+     * time it changes: the end of bedtime, or the next free time for an app set to Free. "limit" waits for midnight.
+     */
+    static final class Opens {
+        final String why;
+        final LocalDateTime at;
+
+        Opens(String why, LocalDateTime at) {
+            this.why = why;
+            this.at = at;
+        }
+    }
+
+    Opens opens(String pkg, ZonedDateTime now) {
+        String why = reason(pkg, now);
+        if (why == null) return null;
+        if ("bedtime".equals(why)) return new Opens(why, bedtime.endsAt(now));
+        if ("pin".equals(why) && freeApps.contains(pkg) && window != null) return new Opens(why, window.nextStartAt(now));
+        return new Opens(why, null);
+    }
+
     boolean bedtimeNow(ZonedDateTime now) {
         return bedtime != null && bedtime.contains(now);
     }
@@ -271,6 +312,17 @@ final class FamilyPolicy {
     /** Usage and limit keys for an input tile: this, then the tile's key ("tvinput.xbox"). A package name can't
      *  collide: no app is published under it. */
     static final String INPUT_KEY = "tvinput.";
+
+    /** The choices for turning the TV off after bedtime starts, in minutes; 0 for never. */
+    static final int[] BED_OFF_CHOICES = {0, 15, 30, 60};
+
+    /** The next choice after this one, round to never; a value from the page that isn't a choice starts over. */
+    static int nextBedOff(int now) {
+        for (int i = 0; i < BED_OFF_CHOICES.length; i++) {
+            if (BED_OFF_CHOICES[i] == now) return BED_OFF_CHOICES[(i + 1) % BED_OFF_CHOICES.length];
+        }
+        return BED_OFF_CHOICES[1];
+    }
 
     /** Minutes of wind-down before bedtime. */
     static final int WIND_DOWN_MINUTES = 5;

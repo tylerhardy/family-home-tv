@@ -12,6 +12,7 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -49,7 +50,9 @@ public class FamilyParentActivity extends Activity {
     private String editing;
     private int screen = MAIN, locksFrom = MAIN;
     private LinearLayout list;
-    private TextView heading;
+    private TextView heading, pane;
+    /** The screen's note, shown in the side pane when the focused row has no hint of its own. */
+    private String screenNote = "";
 
     static void openSession() { sessionFrom = SystemClock.elapsedRealtime(); }
 
@@ -66,7 +69,7 @@ public class FamilyParentActivity extends Activity {
         float d = getResources().getDisplayMetrics().density;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xFF101418);
+        root.setBackground(FamilyPinActivity.backdrop(this, 0xE6101418));
         int pad = Math.round(40 * d);
         root.setPadding(pad, Math.round(28 * d), pad, pad);
         heading = new TextView(this);
@@ -78,9 +81,21 @@ public class FamilyParentActivity extends Activity {
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
         scroll.addView(list);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(Math.round(560 * d), 0, 1f);
+        // The list on the left, and on the right what the focused row does (or the screen's note).
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.HORIZONTAL);
+        body.addView(scroll, new LinearLayout.LayoutParams(Math.round(560 * d), ViewGroup.LayoutParams.MATCH_PARENT));
+        pane = new TextView(this);
+        pane.setTextColor(0xCCFFFFFF);
+        pane.setTextSize(18);
+        pane.setLineSpacing(0, 1.15f);
+        LinearLayout.LayoutParams paneLp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        paneLp.leftMargin = Math.round(48 * d);
+        paneLp.topMargin = Math.round(8 * d);
+        body.addView(pane, paneLp);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         lp.topMargin = Math.round(16 * d);
-        root.addView(scroll, lp);
+        root.addView(body, lp);
         setContentView(root);
     }
 
@@ -114,13 +129,25 @@ public class FamilyParentActivity extends Activity {
     /** The row each screen last had focus on, so Back lands on the row that opened the sub-screen. */
     private final java.util.Map<Integer, Integer> lastRow = new java.util.HashMap<>();
 
+    /** True while a Left or Right press runs: its redraw waits until the presses stop. */
+    private boolean deferRender;
+    private final Runnable renderNow = this::render;
+
     private void render() {
+        if (deferRender) {
+            // Redrawing on each press replaced the row under a quick second press, which was lost. The row's value
+            // is read from the store on each press, so one redraw after the last is enough.
+            list.removeCallbacks(renderNow);
+            list.postDelayed(renderNow, 300);
+            return;
+        }
         if (renderedScreen >= 0 && list.getFocusedChild() != null) {
             lastRow.put(renderedScreen, list.indexOfChild(list.getFocusedChild()));
         }
         Integer remembered = lastRow.get(screen);
         int keep = remembered == null ? 0 : remembered;
         list.removeAllViews();
+        screenNote = "";
         switch (screen) {
             case APPS: renderApps(); break;
             case APP_LOCKS: renderAppLocks(); break;
@@ -134,44 +161,60 @@ public class FamilyParentActivity extends Activity {
             default: renderMain();
         }
         renderedScreen = screen;
-        if (list.getChildCount() > 0) list.getChildAt(Math.min(keep, list.getChildCount() - 1)).requestFocus();
+        pane.setText(screenNote);
+        // The remembered row, or the first focusable one after it (section titles and notes take no focus).
+        for (int i = Math.min(keep, list.getChildCount() - 1); i >= 0 && i < list.getChildCount(); i++) {
+            if (list.getChildAt(i).isFocusable() && list.getChildAt(i).requestFocus()) break;
+        }
     }
 
     private void renderMain() {
         Map<String, String> kids = store.profiles();
         if (editing != null && !kids.containsKey(editing)) setEditing(null);
         heading.setText(editing == null ? "Parent" : "Parent · rules for " + kids.get(editing));
-        row("TV settings", () -> open("com.android.tv.settings", new Intent(Settings.ACTION_SETTINGS)));
-        row("Play Store", () -> openApp("com.android.vending"));
-        row("All apps", () -> show(APPS));
+        section("Right now");
         row(store.lockedNow() ? "TV is LOCKED: everything asks for the PIN  (unlock)" : "Lock TV now", () -> {
             store.setLockedNow(!store.lockedNow());
             render();
-        });
+        }, "Everything asks for the PIN, Always open apps and the inputs too, until you unlock it here or on the "
+                + "parent page.");
+        row("Free time now: " + freeNowText(), () -> show(FREE_NOW),
+                "Free time apps open without the PIN for a while, after chores or homework.");
         row("Children: " + (kids.isEmpty() ? "none, one set of rules for everyone" : android.text.TextUtils.join(", ", kids.values())),
-                () -> show(CHILDREN));
+                () -> show(CHILDREN), "Each child can have their own app locks, bedtime, limits and input PINs. "
+                        + "The TV asks who's watching after a long standby.");
         if (!kids.isEmpty()) {
-            // The four rows below it (app locks, bedtime hours, daily limits, input PINs) edit this profile's copy.
+            // The rule rows below it (app locks, bedtime hours, daily limits, input PINs) edit this profile's copy.
             row("Rules for: " + (editing == null ? "Everyone" : kids.get(editing)) + "  (change)", () -> {
                 java.util.List<String> order = new ArrayList<>();
                 order.add(null);
                 order.addAll(kids.keySet());
                 setEditing(order.get((order.indexOf(editing) + 1) % order.size()));
                 render();
-            });
+            }, "Whose rules the screens below change. Everyone means the household's, used when nobody picked a name.");
         }
-        row("Free time now: " + freeNowText(), () -> show(FREE_NOW));
-        row("Free time: " + windowText(), () -> show(WINDOW));
-        row("App locks", () -> showLocks(MAIN));
-        row("Bedtime: " + bedText(), () -> show(BEDTIME));
-        row("Daily limits (" + store.limits().size() + ")", () -> show(LIMITS));
-        row("Relock after standby: " + store.relockMinutes() + " min", this::cycleRelock);
-        row("Input tiles", () -> show(INPUTS));
-        row("Change PIN", () -> startActivity(FamilyPinActivity.forSet(this)));
+        section("Rules");
+        row("App locks", () -> showLocks(MAIN), "For each app: PIN, Free time, or Always open.");
+        row("Free time: " + windowText(), () -> show(WINDOW), "The hours each day when Free time apps open without the PIN.");
+        row("Bedtime: " + bedText(), () -> show(BEDTIME), "Every night, everything asks for the PIN until morning.");
+        row("Daily limits (" + store.limits().size() + ")", () -> show(LIMITS),
+                "Minutes a day for an app or an input. After them, it asks for the PIN until midnight.");
+        row("Input tiles", () -> show(INPUTS), "Which input each tile on Home opens, and whether it needs the PIN.");
+        row("Relock after standby: " + store.relockMinutes() + " min", () -> stepRelock(1),
+                () -> stepRelock(-1), () -> stepRelock(1),
+                "An app opened with the PIN stays open through a standby shorter than this.");
+        section("This TV");
+        row("TV settings", () -> open("com.android.tv.settings", new Intent(Settings.ACTION_SETTINGS)), null);
+        row("Play Store", () -> openApp("com.android.vending"), null);
+        row("All apps", () -> show(APPS), null);
         String look = FamilyLooks.current(this);
-        row("Theme: " + (look == null ? "none" : FamilyLooks.label(look)), () -> show(THEMES));
-        row("Launcher settings", () -> startActivity(new Intent(this, LauncherSettingsActivity.class)));
-        row("Lock and go Home", this::lockAndLeave);
+        row("Theme: " + (look == null ? "none" : FamilyLooks.label(look)), () -> show(THEMES),
+                "The wallpaper, colours and clock. The tiles and the rules stay as they are.");
+        row("Change PIN", () -> startActivity(FamilyPinActivity.forSet(this)),
+                "A forgotten PIN can also be set again from the parent page, TV tab.");
+        row("Launcher settings", () -> startActivity(new Intent(this, LauncherSettingsActivity.class)), null);
+        row("Close the Parent area", this::lockAndLeave, "Back to Home. The next visit here asks for the PIN again.");
+        screenNote = "Left and Right change a row marked ‹ ›. Back goes up a screen.";
     }
 
     private void setEditing(String profile) {
@@ -185,7 +228,7 @@ public class FamilyParentActivity extends Activity {
         heading.setText("Children");
         for (Map.Entry<String, String> e : kids.entrySet()) {
             String id = e.getKey(), name = e.getValue();
-            row(name + "  (rename or remove)", () -> new android.app.AlertDialog.Builder(this)
+            row(store.avatar(id) + "  " + name + "  (rename or remove)", () -> new android.app.AlertDialog.Builder(this)
                     .setTitle(name)
                     .setItems(new String[]{"Rename", "Remove " + name}, (dlg, which) -> {
                         if (which == 0) {
@@ -204,6 +247,11 @@ public class FamilyParentActivity extends Activity {
                                     .setNegativeButton("Keep", null).show();
                         }
                     }).show());
+        }
+        for (Map.Entry<String, String> e : kids.entrySet()) {
+            String id = e.getKey();
+            row("Picture for " + e.getValue() + ": " + store.avatar(id), () -> stepAvatar(id, 1),
+                    () -> stepAvatar(id, -1), () -> stepAvatar(id, 1), "Shown on Who's watching, Home and the parent page.");
         }
         if (kids.size() < FamilyStore.MAX_PROFILES) {
             row("Add a child", () -> ask("Child's name", "", n -> {
@@ -224,12 +272,25 @@ public class FamilyParentActivity extends Activity {
         box.setText(start);
         box.setSelection(start.length());
         box.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(24)});
-        new android.app.AlertDialog.Builder(this).setTitle(title).setView(box)
-                .setPositiveButton("Save", (dlg, which) -> {
-                    String n = FamilyStore.cleanName(box.getText().toString());
-                    if (!n.isEmpty()) done.accept(n);
-                })
-                .setNegativeButton("Cancel", null).show();
+        // A name: capital first letters, and the keyboard's own action key saves. On a TV the keyboard covers the
+        // dialog's buttons, so without it a parent had to close the keyboard to reach Save.
+        box.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PERSON_NAME
+                | android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS);
+        box.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        Runnable save = () -> {
+            String n = FamilyStore.cleanName(box.getText().toString());
+            if (!n.isEmpty()) done.accept(n);
+        };
+        android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this).setTitle(title).setView(box)
+                .setPositiveButton("Save", (dlg, which) -> save.run())
+                .setNegativeButton("Cancel", null).create();
+        box.setOnEditorActionListener((v, action, ev) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) return false;
+            save.run();
+            dialog.dismiss();
+            return true;
+        });
+        dialog.show();
     }
 
     /** "until 4:35 PM", or "off". */
@@ -268,8 +329,18 @@ public class FamilyParentActivity extends Activity {
     }
 
     private void renderWindow() {
-        heading.setText("Free time " + windowText());
         LocalTime start = store.windowStart(), end = store.windowEnd();
+        if (start.equals(end)) {
+            // No hours yet (the neutral build's default). The heading said "off" over a row saying ON.
+            heading.setText("Free time: no hours yet");
+            row("Set free time: 3:00 PM to 6:00 PM", () -> {
+                store.setWindowOn(true);
+                setWindow(LocalTime.of(15, 0), LocalTime.of(18, 0));
+            });
+            note("Apps set to Free open without the PIN during these hours, every day. Change the hours after.");
+            return;
+        }
+        heading.setText("Free time: " + windowText());
         boolean on = store.windowOn();
         row(on ? "Free time is ON  (turn off)" : "Free time is OFF  (turn on)", () -> {
             store.setWindowOn(!on);
@@ -289,12 +360,9 @@ public class FamilyParentActivity extends Activity {
                 });
             }
         }
-        row("Start earlier (" + start.minusMinutes(30).format(CLOCK) + ")", () -> setWindow(start.minusMinutes(30), end));
-        row("Start later (" + start.plusMinutes(30).format(CLOCK) + ")", () -> setWindow(start.plusMinutes(30), end));
-        row("End earlier (" + end.minusMinutes(30).format(CLOCK) + ")", () -> setWindow(start, end.minusMinutes(30)));
-        row("End later (" + end.plusMinutes(30).format(CLOCK) + ")", () -> setWindow(start, end.plusMinutes(30)));
-        weekendRows("Saturday and Sunday", start, end, 30, store.windowWeekendStart(), store.windowWeekendEnd(),
-                store::setWindowWeekend);
+        timeRows("", store::windowStart, store::windowEnd, this::setWindow);
+        weekendRows("Saturday and Sunday", start, end, 15, store.windowWeekendStart(), store.windowWeekendEnd(),
+                store::windowWeekendStart, store::windowWeekendEnd, store::setWindowWeekend);
         row("Apps free in this time (" + store.freeApps().size() + ")", () -> showLocks(WINDOW));
         note((store.windowWeekendStart() == null ? "Every day, " : "Weekdays, and other hours on weekends, ") + store.zone().getId() + ". Warnings " + android.text.TextUtils.join(", ", store.warnings()) + " minutes before the end.");
     }
@@ -343,17 +411,25 @@ public class FamilyParentActivity extends Activity {
                 });
             }
         }
-        row("Start earlier (" + start.minusMinutes(15).format(CLOCK) + ")", () -> setBed(start.minusMinutes(15), end));
-        row("Start later (" + start.plusMinutes(15).format(CLOCK) + ")", () -> setBed(start.plusMinutes(15), end));
-        row("End earlier (" + end.minusMinutes(15).format(CLOCK) + ")", () -> setBed(start, end.minusMinutes(15)));
-        row("End later (" + end.plusMinutes(15).format(CLOCK) + ")", () -> setBed(start, end.plusMinutes(15)));
+        timeRows("", store::bedStart, store::bedEnd, this::setBed);
         boolean dim = store.bedDim();
         row("Dim the screen before bedtime: " + (dim ? "on" : "off"), () -> {
             store.setBedDim(!dim);
             render();
         });
+        int off = store.bedOff();
+        row("Turn the TV off at bedtime: " + (off == 0 ? "never" : "after " + off + " min"), () -> {
+            store.setBedOff(FamilyPolicy.nextBedOff(off));
+            render();
+        }, () -> {
+            store.setBedOff(step(FamilyPolicy.BED_OFF_CHOICES, store.bedOff(), -1));
+            render();
+        }, () -> {
+            store.setBedOff(step(FamilyPolicy.BED_OFF_CHOICES, store.bedOff(), 1));
+            render();
+        }, "Once bedtime starts with the TV on, it turns off after this long, with warnings at 5 and 1 minutes.");
         weekendRows("Friday and Saturday nights", start, end, 15, store.bedWeekendStart(), store.bedWeekendEnd(),
-                store::setBedWeekend);
+                store::bedWeekendStart, store::bedWeekendEnd, store::setBedWeekend);
         row("No bedtime (clear the hours)", () -> setBed(LocalTime.MIDNIGHT, LocalTime.MIDNIGHT));
         note((store.bedWeekendStart() == null ? "Every night, " : "School nights, and other hours on Friday and Saturday, ") + store.zone().getId() + ". Everything asks for the PIN, Always open apps and the inputs too; "
                 + "a PIN unlock from before ends when it starts. Warnings " + android.text.TextUtils.join(", ", store.warnings())
@@ -365,6 +441,7 @@ public class FamilyParentActivity extends Activity {
      * four nudges and a way back to "same as every day". Equal hours mean none on those days.
      */
     private void weekendRows(String days, LocalTime start, LocalTime end, int step, LocalTime ws, LocalTime we,
+                             java.util.function.Supplier<LocalTime> wsNow, java.util.function.Supplier<LocalTime> weNow,
                              java.util.function.BiConsumer<LocalTime, LocalTime> set) {
         if (ws == null || we == null) {
             row(days + ": same hours  (change)", () -> {
@@ -378,10 +455,27 @@ public class FamilyParentActivity extends Activity {
             set.accept(null, null);
             render();
         });
-        row("    Start earlier (" + ws.minusMinutes(step).format(CLOCK) + ")", () -> { set.accept(ws.minusMinutes(step), we); render(); });
-        row("    Start later (" + ws.plusMinutes(step).format(CLOCK) + ")", () -> { set.accept(ws.plusMinutes(step), we); render(); });
-        row("    End earlier (" + we.minusMinutes(step).format(CLOCK) + ")", () -> { set.accept(ws, we.minusMinutes(step)); render(); });
-        row("    End later (" + we.plusMinutes(step).format(CLOCK) + ")", () -> { set.accept(ws, we.plusMinutes(step)); render(); });
+        timeRows("    ", wsNow, weNow, (a, b) -> { set.accept(a, b); render(); });
+    }
+
+    /** Two rows, "Starts at" and "Ends at": Left and Right move each by 15 minutes, OK moves it later. */
+    private void timeRows(String indent, java.util.function.Supplier<LocalTime> start,
+                          java.util.function.Supplier<LocalTime> end, java.util.function.BiConsumer<LocalTime, LocalTime> set) {
+        String hint = "Left and Right move it by 15 minutes.";
+        row(indent + "Starts at " + start.get().format(CLOCK), () -> set.accept(start.get().plusMinutes(15), end.get()),
+                () -> set.accept(start.get().minusMinutes(15), end.get()),
+                () -> set.accept(start.get().plusMinutes(15), end.get()), hint);
+        row(indent + "Ends at " + end.get().format(CLOCK), () -> set.accept(start.get(), end.get().plusMinutes(15)),
+                () -> set.accept(start.get(), end.get().minusMinutes(15)),
+                () -> set.accept(start.get(), end.get().plusMinutes(15)), hint);
+    }
+
+    /** The choice one step from now in that direction, held at the ends; a value not among them starts at the first. */
+    static int step(int[] choices, int now, int dir) {
+        for (int i = 0; i < choices.length; i++) {
+            if (choices[i] == now) return choices[Math.max(0, Math.min(choices.length - 1, i + dir))];
+        }
+        return choices[0];
     }
 
     /** " · weekends 9:00 AM to 11:00 AM" when the weekend has its own hours. */
@@ -410,15 +504,9 @@ public class FamilyParentActivity extends Activity {
             long u = sec == null ? 0 : sec / 60;
             String text = ri.loadLabel(pm) + ": " + (limit == null ? "no limit"
                     : hm(limit) + " a day  (" + (u >= limit ? "used up today" : hm(u) + " used today") + ")");
-            row(text, () -> {
-                int now = limit == null ? 0 : limit, next = LIMIT_CHOICES[0];
-                for (int i = 0; i < LIMIT_CHOICES.length; i++) {
-                    if (LIMIT_CHOICES[i] == now) next = LIMIT_CHOICES[(i + 1) % LIMIT_CHOICES.length];
-                }
-                store.setLimit(pkg, next);
-                render();
-                focusRow(pkg);
-            });
+            int now = limit == null ? 0 : limit;
+            row(text, () -> setLimit(pkg, cycle(LIMIT_CHOICES, now)), () -> stepLimit(pkg, -1),
+                    () -> stepLimit(pkg, 1), null);
         }
         java.util.Map<String, String> inputs = store.inputs();
         for (String[] t : FamilyTileActivity.INPUT_TILES) {
@@ -428,17 +516,31 @@ public class FamilyParentActivity extends Activity {
             Long sec = used.get(key);
             long u = sec == null ? 0 : sec / 60;
             row(FamilyTileActivity.label(this, t[0]) + ": " + (limit == null ? "no limit"
-                    : hm(limit) + " a day  (" + (u >= limit ? "used up today" : hm(u) + " used today") + ")"), () -> {
-                int now = limit == null ? 0 : limit, next = LIMIT_CHOICES[0];
-                for (int i = 0; i < LIMIT_CHOICES.length; i++) {
-                    if (LIMIT_CHOICES[i] == now) next = LIMIT_CHOICES[(i + 1) % LIMIT_CHOICES.length];
-                }
-                store.setLimit(key, next);
-                render();
-            });
+                    : hm(limit) + " a day  (" + (u >= limit ? "used up today" : hm(u) + " used today") + ")"),
+                    () -> setLimit(key, cycle(LIMIT_CHOICES, limit == null ? 0 : limit)),
+                    () -> stepLimit(key, -1), () -> stepLimit(key, 1), null);
         }
         note("When an app's time for the day is used up, it asks for the PIN, even an Always open app. The time counts "
                 + "while the app is on screen, and the day starts at midnight.");
+    }
+
+    /** Same screen, same row: render() keeps the focused row's place. */
+    private void setLimit(String key, int minutes) {
+        store.setLimit(key, minutes);
+        render();
+    }
+
+    private void stepLimit(String key, int dir) {
+        Integer cur = store.limits().get(key);
+        setLimit(key, step(LIMIT_CHOICES, cur == null ? 0 : cur, dir));
+    }
+
+    /** The next choice, round to the first: what OK does. */
+    static int cycle(int[] choices, int now) {
+        for (int i = 0; i < choices.length; i++) {
+            if (choices[i] == now) return choices[(i + 1) % choices.length];
+        }
+        return choices[0];
     }
 
     /** " for Sam" while editing a child's rules. */
@@ -460,13 +562,23 @@ public class FamilyParentActivity extends Activity {
             String pkg = ri.activityInfo.packageName;
             if (always.contains(pkg)) continue;
             int access = store.access(pkg);
-            row(ri.loadLabel(pm) + ": " + ACCESS_TEXT[access], () -> {
-                store.setAccess(pkg, (access + 1) % ACCESS_TEXT.length);
-                render();
-                focusRow(pkg);
-            });
+            row(ri.loadLabel(pm) + ": " + ACCESS_TEXT[access], () -> setAccess(pkg, (access + 1) % ACCESS_TEXT.length),
+                    () -> setAccess(pkg, Math.max(0, store.access(pkg) - 1)),
+                    () -> setAccess(pkg, Math.min(ACCESS_TEXT.length - 1, store.access(pkg) + 1)), null);
         }
         note("PIN: always asks. Free time: open in the free window, PIN otherwise. Always open: never asks.");
+    }
+
+    private void stepAvatar(String id, int dir) {
+        java.util.List<String> all = java.util.Arrays.asList(FamilyStore.AVATARS);
+        int i = all.indexOf(store.avatar(id)), n = all.size();
+        store.setAvatar(id, all.get(((i + dir) % n + n) % n));
+        render();
+    }
+
+    private void setAccess(String pkg, int access) {
+        store.setAccess(pkg, access);
+        render();
     }
 
     /** The looks built into the app; picking one rewrites the theme and Home rebuilds when it next shows. */
@@ -525,22 +637,6 @@ public class FamilyParentActivity extends Activity {
         show(APP_LOCKS);
     }
 
-    /** After a re-render, keeps focus on the row just changed rather than jumping to the top. */
-    private void focusRow(String pkg) {
-        List<ResolveInfo> apps = leanbackApps();
-        Set<String> always = store.alwaysOpen();
-        int i = 0;
-        for (ResolveInfo ri : apps) {
-            String p = ri.activityInfo.packageName;
-            if (always.contains(p)) continue;
-            if (p.equals(pkg) && i < list.getChildCount()) {
-                list.getChildAt(i).requestFocus();
-                return;
-            }
-            i++;
-        }
-    }
-
     private void show(int s) {
         screen = s;
         render();
@@ -551,12 +647,9 @@ public class FamilyParentActivity extends Activity {
         render();
     }
 
-    private void cycleRelock() {
-        int now = store.relockMinutes(), next = RELOCK_CHOICES[0];
-        for (int i = 0; i < RELOCK_CHOICES.length; i++) {
-            if (RELOCK_CHOICES[i] == now) next = RELOCK_CHOICES[(i + 1) % RELOCK_CHOICES.length];
-        }
-        store.setRelockMinutes(next);
+    /** Relock time one choice up or down, held at the ends. */
+    private void stepRelock(int dir) {
+        store.setRelockMinutes(step(RELOCK_CHOICES, store.relockMinutes(), dir));
         render();
     }
 
@@ -612,9 +705,39 @@ public class FamilyParentActivity extends Activity {
     // Views ---------------------------------------------------------------------------------------------------
 
     private void row(String text, Runnable action) {
+        row(text, action, null, null, null);
+    }
+
+    private void row(String text, Runnable action, String hint) {
+        row(text, action, null, null, hint);
+    }
+
+    /**
+     * A row: OK runs action. With left and right, the D-pad's Left and Right change the row's value (shown as
+     * ‹ ›). The hint shows in the side pane while the row has focus; without one, the screen's note.
+     */
+    private void row(String text, Runnable action, Runnable left, Runnable right, String hint) {
         float d = getResources().getDisplayMetrics().density;
         Button b = new Button(this);
-        b.setText(text);
+        b.setText(left != null || right != null ? "‹  " + text + "  ›" : text);
+        if (left != null || right != null) {
+            b.setOnKeyListener((v, code, e) -> {
+                Runnable r = code == KeyEvent.KEYCODE_DPAD_LEFT ? left : code == KeyEvent.KEYCODE_DPAD_RIGHT ? right : null;
+                if (r == null) return false;
+                if (e.getAction() == KeyEvent.ACTION_DOWN) {
+                    deferRender = true;
+                    try {
+                        r.run();
+                    } finally {
+                        deferRender = false;
+                    }
+                }
+                return true;
+            });
+        }
+        b.setOnFocusChangeListener((v, has) -> {
+            if (has) pane.setText(hint != null ? hint : screenNote);
+        });
         b.setAllCaps(false);
         b.setTextSize(20);
         b.setTextColor(Color.WHITE);
@@ -629,12 +752,21 @@ public class FamilyParentActivity extends Activity {
         list.addView(b, lp);
     }
 
+    /** The screen's explanation, in the side pane. */
     private void note(String text) {
+        screenNote = text;
+    }
+
+    /** A small title over a group of rows on the main screen. */
+    private void section(String text) {
+        float d = getResources().getDisplayMetrics().density;
         TextView t = new TextView(this);
-        t.setText(text);
-        t.setTextColor(0xB3FFFFFF);
-        t.setTextSize(16);
+        t.setText(text.toUpperCase(Locale.US));
+        t.setTextColor(0x99FFFFFF);
+        t.setTextSize(14);
+        t.setLetterSpacing(0.12f);
         t.setFocusable(false);
+        t.setPadding(Math.round(4 * d), list.getChildCount() == 0 ? 0 : Math.round(12 * d), 0, Math.round(6 * d));
         list.addView(t);
     }
 
@@ -644,8 +776,8 @@ public class FamilyParentActivity extends Activity {
         normal.setColor(0x22FFFFFF);
         GradientDrawable focused = new GradientDrawable();
         focused.setCornerRadius(12 * d);
-        focused.setColor(0x55FFFFFF);
-        focused.setStroke(Math.round(3 * d), 0xFF6EC1FF);
+        focused.setColor(0x66FFFFFF);
+        focused.setStroke(Math.round(4 * d), 0xFFFFFFFF);
         StateListDrawable s = new StateListDrawable();
         s.addState(new int[]{android.R.attr.state_focused}, focused);
         s.addState(new int[]{}, normal);

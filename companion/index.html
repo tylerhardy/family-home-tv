@@ -41,7 +41,7 @@ h2 { font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: v
 .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; min-height: 40px; }
 .row > span { min-width: 0; }
 .sub { color: var(--mut); font-size: 13px; }
-button, select, input[type=time] { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-height: 40px; }
+button, select, input[type=time], input[type=password] { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-height: 40px; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 button:disabled { opacity: .55; }
 button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -53,8 +53,10 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .seg button { border: 0; border-radius: 0; min-height: 34px; padding: 6px 10px; font-size: 14px; background: transparent; }
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
+details.more > summary { cursor: pointer; padding: 10px 0; color: var(--mut); }
+.add-row select { flex: 1; min-width: 0; }
 .chips button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
-.times { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.times { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; }   /* From and To each on a line: two time boxes do not fit 390 px */
 .extra { display: inline-flex; gap: 6px; margin-top: 6px; }
 .extra button { padding: 4px 10px; min-height: 32px; }
 #toast { position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 3; max-width: calc(100% - 32px); }
@@ -64,7 +66,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .btns { display: flex; gap: 12px; }
 .btns button { flex: 1; min-height: 48px; font-size: 17px; }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; }
-.chips button { flex: 1; min-width: 64px; white-space: nowrap; }
+.chips button { flex: 1 1 auto; min-width: 64px; white-space: nowrap; }   /* auto: wrap by the text's width, not 64 px */
 #msg-form { display: flex; gap: 8px; }
 #msg-text { flex: 1; min-width: 0; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-height: 40px; }
 .locked { color: var(--warn); font-weight: 600; }
@@ -77,6 +79,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .bar { height: 8px; border-radius: 4px; background: var(--bar); min-width: 2px; }
 .app-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; }
 .app-row .bar { grid-column: 1 / -1; }
+.week-row { padding: 6px 0; }
 .log-day { font-weight: 600; margin-top: 4px; }
 .log-line { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; font-size: 14px; padding: 4px 0; border-top: 1px solid var(--line); }
 .log-line time { color: var(--mut); }
@@ -107,6 +110,9 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .pad button { min-height: 52px; font-size: 20px; }
 #kb-form { display: flex; gap: 8px; }
 #kb-text { flex: 1; min-width: 0; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-height: 44px; }
+#pin-form { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+#pin-form input { min-width: 0; letter-spacing: .2em; }
+#pin-form button { grid-column: 1 / -1; }
 #pair-code { font: 600 22px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .2em; text-transform: uppercase; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-height: 48px; width: 100%; }
 @media (prefers-reduced-motion: reduce) { .switch::after { transition: none; } }
 </style>
@@ -129,6 +135,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
     <h2 id="h-ask">PIN request</h2>
     <div><div class="big" id="ask-app"></div><div class="sub" id="ask-when"></div></div>
     <div class="btns"><button class="primary" id="ask-allow">Allow</button><button id="ask-deny">Not now</button></div>
+    <div class="chips" style="margin-top:8px" role="group" aria-label="Allow for a while"><button data-allow="15">15 min</button><button data-allow="30">30 min</button><button data-allow="60">1 h</button></div>
   </section>
 
   <section data-tab="now" aria-labelledby="h-on">
@@ -149,9 +156,9 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
       <button class="switch" id="locked" role="switch" aria-checked="false" aria-label="Lock the TV"></button></div>
     <div id="bonus-on-row"><div class="row"><span id="bonus-text"></span><button id="bonus-end">End it</button></div>
       <div class="chips" id="bonus-adjust"><button data-add="-15">−15 min</button><button data-add="-5">−5 min</button><button data-add="5">+5 min</button><button data-add="15">+15 min</button><button data-add="30">+30 min</button></div></div>
-    <div id="bonus-start"><div class="sub" style="margin-bottom:8px">Free time now, after chores or homework: Free apps open without the PIN</div>
+    <div id="bonus-start"><div class="sub" style="margin-bottom:8px">Free time now, after chores or homework: Free time apps open without the PIN</div>
       <div class="chips"><button data-min="30">30 min</button><button data-min="60">1 h</button><button data-min="90">1.5 h</button><button data-min="120">2 h</button></div></div>
-    <form id="msg-form" autocomplete="off"><input id="msg-text" maxlength="140" placeholder="Message to the TV, e.g. Dinner in 5 minutes" aria-label="Message to the TV"><button class="primary" type="submit">Send</button></form>
+    <form id="msg-form" autocomplete="off"><input id="msg-text" maxlength="140" placeholder="e.g. Dinner in 5 minutes" aria-label="Message to the TV"><button class="primary" type="submit">Send</button></form>
     <div class="sub" id="msg-last" hidden></div>
   </section>
 
@@ -219,7 +226,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
     <h2 id="h-kids">Children</h2>
     <div class="sub" id="kids-sub" style="margin-bottom:8px"></div>
     <div class="chips" id="kids" role="group" aria-label="Whose rules to change"></div>
-    <div class="chips" id="kid-edit" style="margin-top:8px" hidden><button id="kid-rename">Rename</button><button id="kid-remove">Remove</button></div>
+    <div class="chips" id="kid-edit" style="margin-top:8px" hidden><button id="kid-avatar">Change picture</button><button id="kid-rename">Rename</button><button id="kid-remove">Remove</button></div>
   </section>
 
   <section data-tab="rules" aria-labelledby="h-free">
@@ -228,16 +235,16 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
       <button class="switch" id="window_on" role="switch" aria-checked="false" aria-label="Free time on"></button></div>
     <div class="row" id="skip-row"><span id="skip-text"></span><button id="skip"></button></div>
     <div class="times"><label for="window_start">From</label><input type="time" id="window_start" step="900">
-      <label for="window_end">to</label><input type="time" id="window_end" step="900"></div>
+      <label for="window_end">To</label><input type="time" id="window_end" step="900"></div>
     <div class="row"><span>Other hours on Saturday and Sunday</span>
       <button class="switch" id="we-free" role="switch" aria-checked="false" aria-label="Weekend free time hours"></button></div>
     <div class="times" id="we-free-times"><label for="window_we_start">From</label><input type="time" id="window_we_start" step="900">
-      <label for="window_we_end">to</label><input type="time" id="window_we_end" step="900"></div>
+      <label for="window_we_end">To</label><input type="time" id="window_we_end" step="900"></div>
   </section>
 
   <section data-tab="rules" aria-labelledby="h-apps">
     <h2 id="h-apps">App locks</h2>
-    <div class="sub">PIN: always asks. Free: open in free time. Open: never asks.</div>
+    <div class="sub">PIN: always asks. Free time: open in free time, PIN otherwise. Always open: never asks.</div>
     <div id="apps"></div>
   </section>
 
@@ -247,19 +254,21 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
       <button class="switch" id="bed_on" role="switch" aria-checked="false" aria-label="Bedtime on"></button></div>
     <div class="row" id="bed-skip-row"><span id="bed-skip-text"></span><button id="bed-skip"></button></div>
     <div class="times"><label for="bed_start">From</label><input type="time" id="bed_start" step="900">
-      <label for="bed_end">to</label><input type="time" id="bed_end" step="900"></div>
+      <label for="bed_end">To</label><input type="time" id="bed_end" step="900"></div>
     <div class="row"><span>Dim the screen before bedtime<br><span class="sub">Darker each minute over the last five</span></span>
       <button class="switch" id="bed_dim" role="switch" aria-checked="true" aria-label="Dim the screen before bedtime"></button></div>
+    <div class="row"><label for="bed_off">Turn the TV off<br><span class="sub">After bedtime starts, with warnings at 5 and 1 min</span></label>
+      <select id="bed_off"><option value="0">Never</option><option value="15">After 15 min</option><option value="30">After 30 min</option><option value="60">After 1 h</option></select></div>
     <div class="row"><span>Other hours on Friday and Saturday nights</span>
       <button class="switch" id="we-bed" role="switch" aria-checked="false" aria-label="Weekend bedtime hours"></button></div>
     <div class="times" id="we-bed-times"><label for="bed_we_start">From</label><input type="time" id="bed_we_start" step="900">
-      <label for="bed_we_end">to</label><input type="time" id="bed_we_end" step="900"></div>
+      <label for="bed_we_end">To</label><input type="time" id="bed_we_end" step="900"></div>
     <div class="sub" id="bed-note">At bedtime everything asks for the PIN, as with Lock the TV. The TV warns before it starts.</div>
   </section>
 
   <section data-tab="rules" aria-labelledby="h-limits">
     <h2 id="h-limits">Daily limits</h2>
-    <div class="sub">Minutes a day for each app. When they are used up, the app asks for the PIN, even an Open app. The day starts at midnight. +15 and +30 give more for today only.</div>
+    <div class="sub">Minutes a day for each app. When they are used up, the app asks for the PIN, even an Always open app. The day starts at midnight. +15 and +30 give more for today only.</div>
     <div id="limits"></div>
   </section>
 
@@ -280,6 +289,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
     <h2 id="h-today">Today</h2>
     <div class="chips" id="act-who" role="group" aria-label="Whose screen time" style="margin-bottom:8px" hidden></div>
     <div class="row"><span>Screen time</span><strong id="today-total">…</strong></div>
+    <div class="sub" id="today-own" hidden></div>
     <div id="today-apps"></div>
   </section>
 
@@ -290,6 +300,8 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 
   <section data-tab="activity" aria-labelledby="h-log">
     <h2 id="h-log">What happened</h2>
+    <div class="chips" id="log-filter" role="group" aria-label="Which lines" style="margin-bottom:8px">
+      <button data-f="important" aria-pressed="true">Important</button><button data-f="all" aria-pressed="false">Everything</button></div>
     <div id="log"></div>
     <button id="log-more" hidden>Show earlier days</button>
   </section>
@@ -299,7 +311,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
     <h2 id="h-look">Look and standby</h2>
     <div class="row"><label for="look">Theme</label><select id="look"></select></div>
     <div class="row"><label for="relock_minutes">Relock after standby</label>
-      <select id="relock_minutes"><option>5</option><option>15</option><option>30</option><option>60</option><option>120</option><option>240</option></select></div>
+      <select id="relock_minutes"><option value="5">5 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 h</option><option value="120">2 h</option><option value="240">4 h</option></select></div>
   </section>
 
   <section data-tab="tv" aria-labelledby="h-backup">
@@ -310,6 +322,18 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
       <input type="file" id="rules-load" accept="application/json,.json" hidden></div>
   </section>
 
+  <section data-tab="tv" aria-labelledby="h-alerts">
+    <h2 id="h-alerts">Alerts</h2>
+    <div class="row"><span id="alerts-sub" class="sub"></span><button id="alert-test">Send a test alert</button></div>
+  </section>
+  <section data-tab="tv" aria-labelledby="h-pin">
+    <h2 id="h-pin">Parent PIN</h2>
+    <div class="sub">Forgot it? Set a new one here. The TV says on screen that it changed, and the alerts, if set up, tell every parent.</div>
+    <form id="pin-form" autocomplete="off">
+      <input id="pin-new" type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" placeholder="New PIN" aria-label="New PIN" autocomplete="new-password">
+      <input id="pin-again" type="password" inputmode="numeric" pattern="[0-9]{4,8}" maxlength="8" placeholder="Again" aria-label="The new PIN again" autocomplete="new-password">
+      <button type="submit">Set the PIN</button></form>
+  </section>
   <section data-tab="tv" aria-labelledby="h-conn">
     <h2 id="h-conn">Connection</h2>
     <div class="row"><span>TV last checked in</span><span class="sub" id="conn-seen"></span></div>
@@ -326,7 +350,7 @@ let doc = null, activity = null, logDays = 2;
 // Children's profiles: the Rules tab edits one child's copy of the rules they have apart (scope, an id), or the
 // household's (null); R() is that copy. The Activity tab can show one child's screen time (actWho: a name, "" for
 // nobody picked, or "*" for everyone together).
-let scope = null, actWho = "*";
+let scope = null, actWho = "*", logFilter = "important";
 try { scope = localStorage.getItem("scope") || null; } catch (_) {}
 const kids = s => s.profiles || [];
 const R = s => (scope && kids(s).find(p => p.id === scope)) || s;
@@ -338,6 +362,10 @@ const day = d => new Date(d + "T12:00:00").toLocaleDateString(undefined, { weekd
 const mins = m => m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h ${String(Math.round(m % 60)).padStart(2, "0")} min`;
 const ago = d => { const m = (Date.now() - new Date(d)) / 60000; return m < 1 ? "just now" : m < 120 ? `${Math.round(m)} min ago` : `${Math.round(m / 60)} h ago`; };
 const IDLE = new Set(["Clock (idle)"]);
+// The launcher's own screens: screen time, but not an app to list (server.py OWN_SCREENS).
+const OWN = new Set(["Home", "PIN screen", "Parent area"]);
+// Lines a parent acts on or wants to know; the rest (each app opened, titles, screen off) under Everything.
+const IMPORTANT = new Set(["asked", "allow", "deny", "unlock", "parent", "lockout", "lock", "free", "msg", "cmd", "sleep", "volmax", "who", "remote", "pin"]);
 
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2500); }
 function localDate(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
@@ -448,6 +476,7 @@ function renderTiles(s, tv) {
 
 const LIMIT_CHOICES = [15, 30, 45, 60, 90, 120, 180];
 const hm = m => m < 60 ? m + " min" : Math.floor(m / 60) + " h" + (m % 60 ? " " + (m % 60) + " min" : "");
+const openMore = {};   // which folded lists the parent opened, kept across redraws
 function renderLimits(s, tv) {
   const box = $("limits"); box.replaceChildren();
   // Input tiles pointed at an input count on their own, as "tvinput.<tile>"; Live TV stays with the TV app.
@@ -461,7 +490,10 @@ function renderLimits(s, tv) {
   const st = doc.status || {}, r = R(s);
   const used = (st.used_by && st.used_by[scope || "_"]) || (scope ? {} : st.used) || {}, today = localDate(new Date());
   const extra = r.limit_extra && r.limit_extra.day === today ? r.limit_extra.minutes : {};
-  for (const a of list) {
+  // Only the apps with a limit, and one row to add another: listing every app made this card a page long.
+  const limited = list.filter(a => (r.limits || {})[a.pkg]);
+  if (!limited.length) { const n = document.createElement("div"); n.className = "sub"; n.textContent = "No daily limits" + forWhom() + "."; box.append(n); }
+  for (const a of limited) {
     const cur = (r.limits || {})[a.pkg] || 0, more = extra[a.pkg] || 0, total = cur + more;
     const row = document.createElement("div"); row.className = "row";
     const name = document.createElement("label"); name.htmlFor = "limit-" + a.pkg; name.textContent = a.label;
@@ -491,6 +523,16 @@ function renderLimits(s, tv) {
       a.label + ": " + (Number(sel.value) ? sel.selectedOptions[0].text + " a day" : "no limit") + forWhom());
     row.append(name, sel); box.append(row);
   }
+  const rest = list.filter(a => !limited.includes(a));
+  if (rest.length) {
+    const row = document.createElement("div"); row.className = "row add-row";
+    const add = document.createElement("select"); add.setAttribute("aria-label", "Add a daily limit");
+    add.append(new Option("+ Add a limit…", ""));
+    for (const a of rest) add.append(new Option(a.label, a.pkg));
+    add.onchange = () => { const a = rest.find(x => x.pkg === add.value); if (!a) return;
+      change(x => { const r = R(x); r.limits = r.limits || {}; r.limits[a.pkg] = 60; }, a.label + ": 1 h a day" + forWhom()); };
+    row.append(add); box.append(row);
+  }
 }
 
 function renderBedtime(s) {
@@ -501,12 +543,13 @@ function renderBedtime(s) {
     (b.bed_weekend ? "school nights" + weekendText(b.bed_weekend, "Fri and Sat nights") : "every night") + forWhom();
   renderWeekend("we-bed", "we-bed-times", "bed_we_start", "bed_we_end", b.bed_weekend);
   $("bed_dim").setAttribute("aria-checked", s.bed_dim !== false);
+  if (document.activeElement !== $("bed_off")) $("bed_off").value = String(s.bed_off || 0);
   $("bed_start").value = b.bed_start; $("bed_end").value = b.bed_end;
   const today = localDate(new Date()), skipping = s.bed_skip && s.bed_skip >= today;
   $("bed-skip-row").hidden = !s.bed_on || !set;
   $("bed-skip-text").textContent = skipping ? `Skipping ${day(s.bed_skip)}` : `Next: ${day(nextBed(b))}`;
   $("bed-skip").textContent = skipping ? "Undo" : "Skip it";
-  for (const id of ["bed_on", "bed_dim", "bed_start", "bed_end", "bed-skip", "we-bed", "bed_we_start", "bed_we_end"]) $(id).disabled = !ready;
+  for (const id of ["bed_on", "bed_dim", "bed_off", "bed_start", "bed_end", "bed-skip", "we-bed", "bed_we_start", "bed_we_end"]) $(id).disabled = !ready;
   $("bed-note").textContent = ready ? "At bedtime everything asks for the PIN, as with Lock the TV. The TV warns before it starts."
     : "Appears once the TV runs a launcher with bedtime and has connected.";
 }
@@ -514,6 +557,9 @@ function renderBedtime(s) {
 function forWhom() { const k = scope && kids(doc.settings).find(p => p.id === scope); return k ? " for " + k.name : ""; }
 function newId() { let id = ""; while (id.length < 8) id += Math.random().toString(36).slice(2); return id.slice(0, 8); }
 function setScope(id) { scope = id; try { id ? localStorage.setItem("scope", id) : localStorage.removeItem("scope"); } catch (_) {} }
+// A child's picture: the one chosen, or one picked from the id (the launcher's FamilyStore.avatarFor does the same).
+const AVATARS = ["🦊", "🐼", "🦁", "🐸", "🐙", "🦄", "🐯", "🐧"];
+const avatar = k => k.avatar || AVATARS[[...k.id].reduce((n, c) => n + c.charCodeAt(0), 0) % AVATARS.length];
 function renderKids(s) {
   const ks = kids(s);
   if (scope && !ks.some(k => k.id === scope)) setScope(null);
@@ -527,7 +573,7 @@ function renderKids(s) {
     if (on !== null) b.setAttribute("aria-pressed", on); if (labelText) b.setAttribute("aria-label", labelText); b.onclick = click; box.append(b); };
   if (ks.length) {
     chip("Everyone", !scope, () => { setScope(null); render(); });
-    for (const k of ks) chip(k.name, scope === k.id, () => { setScope(k.id); render(); }, k.name + "'s rules");
+    for (const k of ks) chip(avatar(k) + " " + k.name, scope === k.id, () => { setScope(k.id); render(); }, k.name + "'s rules");
   }
   if (ks.length < 6) chip("+ Add a child", null, () => {
     const name = (prompt("Child's name") || "").trim().replace(/\s+/g, " ").slice(0, 24);
@@ -543,6 +589,11 @@ function renderKids(s) {
   });
   $("kid-edit").hidden = !cur;
 }
+$("kid-avatar").onclick = () => {
+  const cur = kids(doc.settings).find(k => k.id === scope); if (!cur) return;
+  const next = AVATARS[(AVATARS.indexOf(avatar(cur)) + 1) % AVATARS.length];
+  change(x => { const k = kids(x).find(k => k.id === cur.id); if (k) k.avatar = next; }, cur.name + "'s picture: " + next);
+};
 $("kid-rename").onclick = () => {
   const cur = kids(doc.settings).find(k => k.id === scope); if (!cur) return;
   const name = (prompt("New name for " + cur.name, cur.name) || "").trim().replace(/\s+/g, " ").slice(0, 24);
@@ -573,17 +624,24 @@ function render() {
   const apps = $("apps"); apps.replaceChildren();
   const list = tv.apps.filter(a => !a.always);
   if (!list.length) apps.innerHTML = '<div class="sub">The app list appears once the TV has connected.</div>';
-  for (const a of list) {
+  // Apps set to Free or Open first; the rest still ask for the PIN, the safe default, so they fold away (the TV's
+  // own Settings, store and tools would otherwise make this the longest card). Opened by default until one is set.
+  const changed = list.filter(a => (R(s).access[a.pkg] || "pin") !== "pin"), pinned = list.filter(a => !changed.includes(a));
+  const more = document.createElement("details"); more.className = "more";
+  more.open = openMore.apps ?? !changed.length; more.ontoggle = () => { openMore.apps = more.open; };
+  more.innerHTML = `<summary>${pinned.length} more ${pinned.length === 1 ? "app asks" : "apps ask"} for the PIN</summary>`;
+  for (const a of changed.concat(pinned)) {
     const cur = R(s).access[a.pkg] || "pin";
     const row = document.createElement("div"); row.className = "row";
     const name = document.createElement("span"); name.textContent = a.label; row.append(name);
     const seg = document.createElement("div"); seg.className = "seg"; seg.setAttribute("role", "group"); seg.setAttribute("aria-label", a.label);
-    for (const [v, t] of [["pin", "PIN"], ["free", "Free"], ["open", "Open"]]) {
+    for (const [v, t] of [["pin", "PIN"], ["free", "Free time"], ["open", "Always open"]]) {
       const b = document.createElement("button"); b.textContent = t; b.setAttribute("aria-pressed", cur === v);
       b.onclick = () => change(x => R(x).access[a.pkg] = v, `${a.label}: ${t}` + forWhom()); seg.append(b);
     }
-    row.append(seg); apps.append(row);
+    row.append(seg); (pinned.includes(a) ? more : apps).append(row);
   }
+  if (pinned.length && list.length) apps.append(more);
   renderKids(s);
   renderTiles(s, tv);
   renderBedtime(s);
@@ -604,7 +662,7 @@ function render() {
   if (ask) {
     $("h-ask").textContent = ask.asked ? "Asking for you" : "Waiting for the PIN";
     $("ask-app").textContent = (ask.who ? ask.who + ": open " : "Open ") + ask.label + "?" + (ask.reason ? " “" + ask.reason + "”" : "");
-    $("ask-when").textContent = (ask.asked ? "Asked at " : "On screen since ") + clock(ask.at) + " · Allow works for this visit only";
+    $("ask-when").textContent = (ask.asked ? "Asked at " : "On screen since ") + clock(ask.at) + " · Allow: until they leave the app. Or allow for a while:";
   }
   const looks = tv.looks.length ? tv.looks : (s.look ? [s.look] : []);
   if (document.activeElement !== $("look")) $("look").replaceChildren(...looks.map(l => new Option(label(l), l, false, l === s.look)));
@@ -637,6 +695,10 @@ function render() {
     $("who-now").replaceChildren(new Option("Everyone", ""), ...ks.map(k => new Option(k.name, k.id)));
     $("who-now").value = (st2 && st2.profile) || "";
   }
+  const ch = doc.alerts || [];
+  $("alerts-sub").textContent = ch.length ? "To " + ch.join(" and ") + ": asks, wrong PINs, the weekly summary"
+    : "None set up. The server sends them through ntfy or Discord (companion/README.md).";
+  $("alert-test").hidden = !ch.length;
   $("conn-seen").textContent = tv.seen ? ago(tv.seen) : "never";
   $("conn-changed").textContent = doc.updated ? ago(doc.updated) + (doc.by ? " · " + (doc.by === "tv" ? "on the TV" : doc.by) : "") : "never";
 }
@@ -676,7 +738,7 @@ function logText(e) {
     case "lock": return (e.on ? "TV locked" : "TV unlocked") + who;
     case "free": return (e.until ? "Free time now until " + clock(e.until) : "Free time now ended") + who;
     case "msg": return "Message: “" + e.text + "”";
-    case "allow": return "Allowed " + (e.label || "an app") + " from the phone";
+    case "allow": return "Allowed " + (e.label || "an app") + (e.minutes ? " for " + mins(e.minutes) : "") + " from the phone";
     case "deny": return "Said not now to " + (e.label || "an app");
     case "asked": return (e.who ? e.who + " asked" : "Asked") + " for a parent: " + (e.label || "an app") + (e.reason ? " (“" + e.reason + "”)" : "");
     case "unlock": return "Opened " + (e.label || "an app") + " with the PIN";
@@ -688,6 +750,7 @@ function logText(e) {
       volume: "Volume set to " + e.value, input: "Switched to " + e.value,
       profile: "Watching set to " + (e.value ? ((doc && kids(doc.settings).find(k => k.id === e.value)) || {name: "a child"}).name : "Everyone") }[e.action] || e.action) + " from the phone" + who;
     case "sleep": return (e.until ? "Sleep timer: off at " + clock(e.until) : "Sleep timer cancelled") + who;
+    case "pin": return "New parent PIN set from the phone" + who;
     case "volmax": return (e.v ? "Volume limit " + e.v : "Volume limit removed") + who;
     default: return e.k;
   }
@@ -696,7 +759,9 @@ function renderActivity() {
   if (!activity) return;
   const ev = activity.events;
   // Whose screen time: everyone together, one child, or nobody picked.
-  const names = [...new Set(ev.filter(e => e.k === "app" && e.who).map(e => e.who))].sort();
+  // Children who are still set up: a removed child's name stays in old lines but gets no button of its own.
+  const current = new Set(kids((doc && doc.settings) || {}).map(k => k.name));
+  const names = [...new Set(ev.filter(e => e.k === "app" && e.who && current.has(e.who)).map(e => e.who))].sort();
   if (actWho !== "*" && actWho !== "" && !names.includes(actWho)) actWho = "*";
   const wb = $("act-who"); wb.replaceChildren(); wb.hidden = !names.length;
   for (const [v, t] of [["*", "Everyone together"], ...names.map(n => [n, n]), ["", "Nobody picked"]]) {
@@ -705,9 +770,12 @@ function renderActivity() {
   }
   const days = perDay(segments(ev, doc && doc.status).filter(g => actWho === "*" || g.who === actWho));
   const today = localDate(new Date()), t = days[today] || {};
-  const rows = Object.entries(t).filter(([l]) => !IDLE.has(l)).sort((a, b) => b[1] - a[1]);
-  const total = rows.reduce((n, r) => n + r[1], 0);
+  const all = Object.entries(t).filter(([l]) => !IDLE.has(l));
+  const total = all.reduce((n, r) => n + r[1], 0), own = all.filter(([l]) => OWN.has(l)).reduce((n, r) => n + r[1], 0);
+  const rows = all.filter(([l]) => !OWN.has(l)).sort((a, b) => b[1] - a[1]);
   $("today-total").textContent = mins(total);
+  $("today-own").hidden = own < 1;
+  $("today-own").textContent = `of which ${mins(own)} on Home or the PIN screen`;
   const box = $("today-apps"); box.replaceChildren();
   if (!rows.length) box.innerHTML = '<div class="sub">Nothing yet today.</div>';
   const top = rows.length ? rows[0][1] : 1;
@@ -720,17 +788,25 @@ function renderActivity() {
     r.append(a, b, bar); box.append(r);
   }
   const week = $("week"); week.replaceChildren();
+  const dayMins = key => Object.entries(days[key] || {}).filter(([l]) => !IDLE.has(l)).reduce((n, r) => n + r[1], 0);
+  const keys = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - i); return localDate(d); });
+  const most = Math.max(1, ...keys.map(dayMins));
   for (let i = 0; i < 7; i++) {
     const d = new Date(); d.setDate(d.getDate() - i); const key = localDate(d);
-    const m = Object.entries(days[key] || {}).filter(([l]) => !IDLE.has(l)).reduce((n, r) => n + r[1], 0);
-    const r = document.createElement("div"); r.className = "row";
+    const m = dayMins(key);
+    const r = document.createElement("div"); r.className = "app-row week-row";
     const a = document.createElement("span"); a.textContent = i === 0 ? "Today" : i === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "long" });
-    const b = document.createElement("strong"); b.textContent = mins(m);
-    r.append(a, b); week.append(r);
+    // Before the first logged day there is no record at all, which is not the same as no screen time.
+    const before = ev.length && key < localDate(new Date(ev[0].t * 1000));
+    const b = document.createElement("strong"); b.textContent = before ? "—" : mins(m);
+    const bar = document.createElement("div"); bar.className = "bar"; bar.style.width = Math.max(1, 100 * m / most) + "%"; bar.hidden = before || m < 1;
+    r.append(a, b, bar); week.append(r);
   }
   const log = $("log"); log.replaceChildren();
   const cut = new Date(); cut.setHours(0, 0, 0, 0); cut.setDate(cut.getDate() - (logDays - 1));
-  const shown = ev.filter(e => e.t * 1000 >= cut.getTime() && !(e.k === "app" && IDLE.has(e.label))).reverse();
+  for (const b of $("log-filter").children) b.setAttribute("aria-pressed", b.dataset.f === logFilter);
+  const shown = ev.filter(e => e.t * 1000 >= cut.getTime() && !(e.k === "app" && IDLE.has(e.label))
+    && (logFilter === "all" || IMPORTANT.has(e.k))).reverse();
   let lastDay = null;
   const repeat = new Set();
   for (let i = 0, prev = null; i < ev.length; i++) {
@@ -751,10 +827,22 @@ function renderActivity() {
     const tx = document.createElement("span"); tx.textContent = logText(e);
     line.append(tm, tx); log.append(line);
   }
-  if (!shown.length) log.innerHTML = '<div class="sub">Nothing logged yet.</div>';
+  if (!shown.length) log.innerHTML = logFilter === "all" ? '<div class="sub">Nothing logged yet.</div>'
+    : '<div class="sub">Nothing important in these days: no asks, PIN unlocks or changes. Everything shows each app opened.</div>';
   $("log-more").hidden = logDays >= 8 || !ev.some(e => e.t * 1000 < cut.getTime());
 }
 $("log-more").onclick = () => { logDays = 8; renderActivity(); };
+$("alert-test").onclick = async () => {
+  const b = $("alert-test"); b.disabled = true;
+  try {
+    const r = await fetch("api/alert-test", { method: "PUT", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const j = await r.json();
+    if (!r.ok) { toast(j.error || "Couldn't send it"); return; }
+    const bad = Object.entries(j.sent || {}).filter(([, e]) => e);
+    toast(j.note || (bad.length ? bad.map(([c, e]) => c + ": " + e).join("; ") : "Sent: check your phone"));
+  } catch (_) { toast("The page's server didn't answer"); } finally { setTimeout(() => b.disabled = false, 10000); }
+};
+for (const b of $("log-filter").children) b.onclick = () => { logFilter = b.dataset.f; renderActivity(); };
 async function loadActivity() {
   try {
     const r = await fetch("api/activity", { cache: "no-store" });
@@ -804,12 +892,12 @@ $("rules-load").onchange = async e => {
   change(s => { for (const [k, v] of Object.entries(file.settings)) if (!MOMENT.includes(k) && k in s) s[k] = v; }, "Rules loaded");
 };
 
-async function answer(a) {
+async function answer(a, minutes) {
   const ask = doc.ask; if (!ask) return;
   let msg;
   try {
-    const r = await fetch("api/ask", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: ask.id, answer: a }) });
-    msg = r.ok ? (a === "allow" ? ask.label + " opens on the TV" : "Told the TV no")
+    const r = await fetch("api/ask", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: ask.id, answer: a, minutes }) });
+    msg = r.ok ? (a === "allow" ? ask.label + " opens on the TV" + (minutes ? " for " + mins(minutes) : "") : "Told the TV no")
       : r.status === 409 ? "That PIN screen is gone. Showing the latest." : "Not sent (" + r.status + ")";
   } catch (e) { msg = "Not sent: can't reach the server"; }
   toast(msg); load();
@@ -824,6 +912,21 @@ async function command(action, value) {
     setTimeout(load, 1200); setTimeout(load, 3500);
   } catch (_) { toast("Not sent: can't reach the server"); }
 }
+$("pin-form").onsubmit = async ev => {
+  ev.preventDefault();
+  const a = $("pin-new").value, b = $("pin-again").value;
+  if (!/^[0-9]{4,8}$/.test(a)) return toast("The PIN is 4 to 8 digits");
+  if (a !== b) return toast("The two PINs don't match");
+  if (!confirm("Set a new parent PIN on the TV? The old one stops working.")) return;
+  try {
+    const r = await fetch("api/pin", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pin: a }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return toast("Not sent: " + (j.error || r.status));
+    $("pin-new").value = $("pin-again").value = "";
+    cmdWanted = j.id; cmdAt = Date.now(); toast("Sent: the TV must be on to take it");
+    setTimeout(load, 1200); setTimeout(load, 3500);
+  } catch (_) { toast("Not sent: can't reach the server"); }
+};
 $("vol").oninput = () => { volDragging = true; $("vol-now").textContent = $("vol").value; };
 $("vol").onchange = () => { volDragging = false; command("volume", Number($("vol").value)); };
 $("input-go").onclick = () => { if ($("input").value) command("input", $("input").value); };
@@ -873,6 +976,7 @@ $("msg-form").onsubmit = async e => {
   } catch (_) { toast("Not sent: can't reach the server"); }
 };
 $("ask-allow").onclick = () => answer("allow");
+for (const b of document.querySelectorAll("[data-allow]")) b.onclick = () => answer("allow", Number(b.dataset.allow));
 $("ask-deny").onclick = () => answer("deny");
 $("window_on").onclick = () => change(s => s.window_on = !s.window_on, doc.settings.window_on ? "Free time off" : "Free time on");
 $("skip").onclick = () => {
@@ -881,6 +985,8 @@ $("skip").onclick = () => {
   else { const d = nextStart(s); change(x => x.window_skip = d, "Skipping " + day(d)); }
 };
 $("bed_on").onclick = () => change(s => s.bed_on = !s.bed_on, doc.settings.bed_on ? "Bedtime off" : "Bedtime on");
+$("bed_off").onchange = () => { const m = Number($("bed_off").value);
+  change(s => s.bed_off = m, m ? "TV off " + (m === 60 ? "1 h" : m + " min") + " after bedtime starts" : "TV stays on at bedtime"); };
 $("bed_dim").onclick = () => change(s => s.bed_dim = s.bed_dim === false, doc.settings.bed_dim === false ? "Wind-down on" : "Wind-down off");
 $("bed-skip").onclick = () => {
   const today = localDate(new Date()), s = doc.settings;

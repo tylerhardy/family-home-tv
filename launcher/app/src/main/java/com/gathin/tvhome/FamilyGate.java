@@ -18,6 +18,8 @@ import java.util.Map;
  */
 final class FamilyGate {
     private static final Map<String, Long> unlocked = new HashMap<>();
+    /** Unlocks a parent allowed from the page for a while: when each ends, even mid-visit. */
+    private static final Map<String, Long> until = new HashMap<>();
     /** When the screen last went off while something was unlocked; 0 while it is on. */
     private static long screenOffAt;
 
@@ -36,6 +38,13 @@ final class FamilyGate {
 
     static synchronized void grant(String pkg) {
         unlocked.put(pkg, System.currentTimeMillis());
+        until.remove(pkg);
+    }
+
+    /** An unlock that also ends after ms (the gatekeeper's next tick covers the app again). */
+    static synchronized void grantFor(String pkg, long ms) {
+        unlocked.put(pkg, System.currentTimeMillis());
+        until.put(pkg, System.currentTimeMillis() + ms);
     }
 
     /** An unlock granted by the PIN (or a handoff) less than ms ago. */
@@ -46,10 +55,12 @@ final class FamilyGate {
 
     static synchronized void revoke(String pkg) {
         unlocked.remove(pkg);
+        until.remove(pkg);
     }
 
     static synchronized void revokeAll() {
         unlocked.clear();
+        until.clear();
     }
 
     /** Home is in front: every unlock ends, and so does the parent session. */
@@ -60,6 +71,8 @@ final class FamilyGate {
 
     static synchronized boolean isUnlocked(Context ctx, String pkg) {
         expireAfterStandby(ctx);
+        Long end = until.get(pkg);
+        if (end != null && System.currentTimeMillis() >= end) revoke(pkg);
         return unlocked.containsKey(pkg);
     }
 
@@ -80,7 +93,7 @@ final class FamilyGate {
     private static void expireAfterStandby(Context ctx) {
         if (screenOffAt == 0) return;
         long limit = new FamilyStore(ctx).relockMinutes() * 60_000L;
-        if (System.currentTimeMillis() - screenOffAt >= limit) unlocked.clear();
+        if (System.currentTimeMillis() - screenOffAt >= limit) revokeAll();
     }
 
     /**

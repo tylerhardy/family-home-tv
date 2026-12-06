@@ -43,6 +43,25 @@
 The TV keeps working when the page is down: its own Parent area, behind the PIN, does everything the page does
 except the remote.
 
+## On the TV
+
+<table>
+  <tr>
+    <td width="50%"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/tv/pin.jpg" alt="The PIN screen: the app's picture and name, why it is locked (bedtime until 7:00 AM), a number pad, and Ask a parent"></td>
+    <td width="50%"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/tv/ask.jpg" alt="Ask a parent: four cards to say why, from homework done to just asking"></td>
+  </tr>
+  <tr>
+    <td align="center">The PIN screen says why an app is locked</td><td align="center">Ask a parent, who answers from the phone</td>
+  </tr>
+  <tr>
+    <td><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/tv/who.jpg" alt="Who's watching: a card with a picture for each child, and Everyone for the household's rules"></td>
+    <td><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/tv/parent.jpg" alt="The Parent area: Lock TV now, free time, children, app locks, free-time hours, with a note on the selected row"></td>
+  </tr>
+  <tr>
+    <td align="center">Who's watching, with each child's own rules</td><td align="center">The Parent area, behind the PIN</td>
+  </tr>
+</table>
+
 ## The parent page
 
 <table>
@@ -63,7 +82,14 @@ another single sign-on proxy.
 
 ## Get started
 
-1. **Turn on Developer options and Network debugging (ADB) on the TV.**
+1. **Turn on Developer options and Network debugging (ADB) on the TV.** In Settings, System, About, press OK on
+   *Android TV OS build* seven times until the TV says you are a developer. Then in Settings, System, Developer
+   options, turn on *USB debugging* and *Network debugging* (some sets call it *ADB debugging* or *Wireless
+   debugging*). Note the TV's address from Settings, Network & Internet. The first connection asks on the TV to
+   allow debugging: tick *Always allow* and choose Allow.
+
+   The scripts are Bash with Python 3, for Linux and macOS. On Windows, run them in WSL (Ubuntu from the Microsoft
+   Store): clone this repository inside WSL, and the TV is reached over your home network as from any computer.
 2. **Install** with `family/tools/guided-setup.sh`, which walks you through it, or `family/tools/setup.sh`: it installs the launcher, turns on its services, turns off the TV's ad
    home screen and reads it all back. Use the signed APK from [Releases](https://github.com/tylerhardy/family-home-tv/releases)
    or build your own. The [install guide](https://github.com/tylerhardy/family-home-tv/blob/main/family/README.md) has the details.

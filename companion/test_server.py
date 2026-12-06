@@ -31,6 +31,9 @@ def start(trust=False):
     return httpd, d
 
 
+PIN_2468 = "20000:AAECAwQFBgcICQoLDA0ODw==:h0MGIi0q5Yg6v8canuFhgJi3oz+VBM6j4iE3OcidUnU="   # pin_hash("2468", bytes(range(16)))
+
+
 class Base(unittest.TestCase):
     trust = False
 
@@ -150,6 +153,16 @@ class OldDocument(unittest.TestCase):
             self.assertTrue(st.doc["settings"]["locked"])
             self.assertIsNone(st.doc["settings"]["limits"])
             self.assertEqual(st.doc["settings"]["bed_start"], "00:00")
+            self.assertEqual(st.doc["settings"]["bed_off"], 0)
+
+    def test_bed_off_takes_only_the_choices(self):
+        base = server.validate({})
+        self.assertEqual(base["bed_off"], 0)
+        self.assertEqual(server.validate({"bed_off": 30})["bed_off"], 30)
+        self.assertEqual(server.validate({"bed_off": None})["bed_off"], 0)
+        for bad in (20, "30", True, -15):
+            with self.assertRaises(ValueError):
+                server.validate({"bed_off": bad})
 
 
 class TrustProxyUsed(Base):
@@ -219,6 +232,13 @@ class Alerts(unittest.TestCase):
         self.wait(2)
         titles = sorted(b["title"] for _, _, b in self.got)
         self.assertEqual(titles, ["The TV is asking for a parent", "Wrong PIN too often on the TV"])
+
+    def test_test_alert_reports_each_channel(self):
+        n = server.Notifier(self.base + "/hook", None, events=())   # a test goes out even with no events chosen
+        self.assertEqual(n.test(), {"Discord": None})
+        self.assertEqual(self.got[0][2]["content"].split("**")[1], "Test alert")
+        bad = server.Notifier("http://127.0.0.1:9/nothing-listens")
+        self.assertIn("could not reach it", bad.test()["Discord"])
 
     def test_events_not_chosen_are_quiet(self):
         n = server.Notifier(None, self.base + "/t", events=("ask",))
@@ -327,6 +347,42 @@ class TvToken(Base):
         self.assertEqual(self.req("GET", "/tv/icons/icon.svg").status, 200)
 
 
+class SetPin(Base):
+    trust = True
+    js = {"Content-Type": "application/json", "Remote-User": "parent"}
+    tv = {"Authorization": "Bearer tv-secret"}
+
+    def setUp(self):
+        super().setUp()
+        server.Handler.pin_set = 0.0
+
+    def test_hash_matches_the_launcher(self):
+        # The same vector is in the launcher's FamilyPolicyTest, so the two can't drift apart.
+        self.assertEqual(server.pin_hash("2468", bytes(range(16))), PIN_2468)
+
+    def test_page_sends_only_the_hash(self):
+        for bad in ('{"pin":"123"}', '{"pin":"123456789"}', '{"pin":"12a4"}', '{"pin":1234}', "{}"):
+            self.assertEqual(self.req("PUT", "/api/pin", bad, self.js).status, 400, bad)
+        r = self.req("PUT", "/api/pin", '{"pin":"2468"}', self.js)
+        self.assertEqual(r.status, 200)
+        self.assertEqual(self.req("PUT", "/api/pin", '{"pin":"1357"}', self.js).status, 400)   # 10 s apart
+        cmd = json.loads(self.req("GET", "/tv/wait?v=-5", headers=self.tv).data)["cmd"]
+        self.assertEqual(cmd["action"], "pin")
+        length, stored = cmd["value"].split(":", 1)
+        self.assertEqual(length, "4")
+        it, salt, key = stored.split(":")
+        import base64, hashlib
+        self.assertEqual(hashlib.pbkdf2_hmac("sha256", b"2468", base64.b64decode(salt), int(it), 32),
+                         base64.b64decode(key))
+        state = json.loads(self.req("GET", "/api/state", headers=self.js).data)
+        self.assertEqual((state["command"]["action"], state["command"]["value"]), ("pin", None))
+        log = (self.dir / "activity.json").read_text()
+        self.assertNotIn("2468", log)
+        self.assertNotIn(salt, log)
+        self.assertEqual([e for e in json.loads(log) if e["k"] in ("pin", "cmd")],
+                         [{"by": "parent", "t": json.loads(log)[-1]["t"], "k": "pin"}])
+
+
 class SetPasswordCli(unittest.TestCase):
     def test_from_stdin(self):
         d = tempfile.mkdtemp()
@@ -397,15 +453,51 @@ class AskReason(unittest.TestCase):
         self.assertTrue(a.register("abcdefgh-1", "com.example.video", "Video", True, 1001, "My homework is done"))
         self.assertEqual(a.public(1002)["reason"], "My homework is done")
 
+    def test_allow_for_a_while_hands_over_its_minutes_once(self):
+        a = server.Asks()
+        a.register("abcdefgh-1", "com.example.video", "Video", True, 1000)
+        self.assertEqual(a.poll("abcdefgh-1", 1001), ("pending", None))
+        self.assertTrue(a.answer("abcdefgh-1", True, 1002, 30))
+        self.assertEqual(a.poll("abcdefgh-1", 1003), ("allowed", 30))
+        self.assertEqual(a.poll("abcdefgh-1", 1004), ("used", None))
+        a.register("abcdefgh-2", "com.example.video", "Video", True, 1005)
+        self.assertTrue(a.answer("abcdefgh-2", True, 1006))
+        self.assertEqual(a.poll("abcdefgh-2", 1007), ("allowed", None))
+
+
+class AskMinutesRoute(Base):
+    trust = True
+
+    def test_page_allows_for_a_while(self):
+        tv = {"Authorization": "Bearer tv-secret", "Content-Type": "application/json"}
+        js = {"Content-Type": "application/json", "Remote-User": "parent"}
+        body = {"id": "abcdefgh-9", "pkg": "org.example.video", "label": "Video", "asked": True}
+        self.assertEqual(self.req("PUT", "/tv/ask", json.dumps(body), tv).status, 200)
+        for bad in ('{"id":"abcdefgh-9","answer":"allow","minutes":20}',
+                    '{"id":"abcdefgh-9","answer":"deny","minutes":30}',
+                    '{"id":"abcdefgh-9","answer":"allow","minutes":true}'):
+            self.assertEqual(self.req("PUT", "/api/ask", bad, js).status, 400, bad)
+        self.assertEqual(self.req("PUT", "/api/ask", '{"id":"abcdefgh-9","answer":"allow","minutes":30}', js).status, 200)
+        got = json.loads(self.req("GET", "/tv/ask?id=abcdefgh-9", headers=tv).data)
+        self.assertEqual(got, {"state": "allowed", "minutes": 30})
+        log = json.loads((self.dir / "activity.json").read_text())
+        self.assertEqual([(e["k"], e.get("minutes")) for e in log if e["k"] == "allow"], [("allow", 30)])
+
 
 KID = {"id": "a1", "name": "Sam", "access": {"org.example.video": "open"}, "limits": {"org.example.video": 30},
        "bed_start": "19:30", "bed_end": "07:00", "bed_weekend": None, "limit_extra": None, "pins": {"xbox": True}}
 
 
 class Profiles(unittest.TestCase):
+    def test_avatar_is_one_of_the_pictures_or_null(self):
+        ok = server.validate({"profiles": [KID | {"avatar": "🦊"}, KID | {"id": "b2", "name": "Ana"}]})
+        self.assertEqual([p["avatar"] for p in ok["profiles"]], ["🦊", None])
+        with self.assertRaises(ValueError):
+            server.validate({"profiles": [KID | {"avatar": "<b>"}]})
+
     def test_profiles_are_checked(self):
         v = server.validate({"profiles": [KID]})
-        self.assertEqual(v["profiles"], [KID])
+        self.assertEqual(v["profiles"], [KID | {"avatar": None}])
         self.assertEqual(server.validate({})["profiles"], [])
         two = dict(KID, id="b2")
         for bad in ([dict(KID, id="A 1")], [dict(KID, name="  ")], [KID, dict(two, name="sam")], [KID, dict(KID, name="Alex")],

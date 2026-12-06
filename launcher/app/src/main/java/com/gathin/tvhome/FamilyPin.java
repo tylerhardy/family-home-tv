@@ -30,6 +30,22 @@ final class FamilyPin {
         return true;
     }
 
+    /** A stored hash as hash() writes it, the shape the parent page sends for a new PIN (server.py pin_hash):
+     *  iterations of at least ITERATIONS, a 16-byte salt and a 32-byte key. */
+    static boolean validHash(String stored) {
+        if (stored == null) return false;
+        String[] parts = stored.split(":");
+        if (parts.length != 3) return false;
+        try {
+            int iterations = Integer.parseInt(parts[0]);
+            return iterations >= ITERATIONS && iterations <= 1_000_000
+                    && Base64.getDecoder().decode(parts[1]).length == 16
+                    && Base64.getDecoder().decode(parts[2]).length == 32;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
+    }
+
     static String hash(String pin) {
         byte[] salt = new byte[16];
         new SecureRandom().nextBytes(salt);

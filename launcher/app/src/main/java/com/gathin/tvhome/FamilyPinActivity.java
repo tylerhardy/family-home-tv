@@ -18,6 +18,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.GridLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -68,7 +69,8 @@ public class FamilyPinActivity extends Activity {
     private final StringBuilder entry = new StringBuilder();
     /** MODE_SET: the first entry, waiting for the confirmation. */
     private String firstEntry;
-    private TextView title, subtitle, dots, message;
+    private TextView title, subtitle, reasonLine, dots, message;
+    private ImageView icon;
     private GridLayout pad;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private static final long ASK_POLL_MS = 2000;
@@ -143,6 +145,7 @@ public class FamilyPinActivity extends Activity {
         message.setText("");
         entry.setLength(0);
         firstEntry = null;
+        allowedMinutes = 0;
         refresh();
         if (pad.getChildCount() > 4) pad.getChildAt(4).requestFocus();
         if (canAsk()) register(false);
@@ -160,14 +163,26 @@ public class FamilyPinActivity extends Activity {
 
     private View buildUi() {
         float d = getResources().getDisplayMetrics().density;
+        // Two columns, so the app's picture and the reason fit beside the pad in the TV's 540 dp of height.
         LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
+        root.setOrientation(LinearLayout.HORIZONTAL);
         root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(0xF2101418);
+        root.setBackground(backdrop());
+        LinearLayout left = new LinearLayout(this), right = new LinearLayout(this);
+        left.setOrientation(LinearLayout.VERTICAL);
+        left.setGravity(Gravity.CENTER);
+        right.setOrientation(LinearLayout.VERTICAL);
+        right.setGravity(Gravity.CENTER);
+        icon = new ImageView(this);
+        icon.setScaleType(ImageView.ScaleType.FIT_CENTER);
 
         title = text(30, true);
         subtitle = text(20, false);
         subtitle.setAlpha(0.75f);
+        subtitle.setMaxWidth(Math.round(460 * d));
+        title.setMaxWidth(Math.round(460 * d));
+        reasonLine = text(20, true);
+        reasonLine.setMaxWidth(Math.round(460 * d));
         dots = text(34, true);
         dots.setLetterSpacing(0.4f);
         message = text(18, false);
@@ -195,15 +210,19 @@ public class FamilyPinActivity extends Activity {
             pad.addView(b, lp);
         }
 
-        root.addView(title, wrap());
-        root.addView(subtitle, wrap());
-        LinearLayout.LayoutParams dotsLp = wrap();
-        dotsLp.topMargin = Math.round(8 * d);
-        root.addView(dots, dotsLp);
-        root.addView(message, wrap());
+        LinearLayout.LayoutParams iconLp = new LinearLayout.LayoutParams(Math.round(192 * d), Math.round(108 * d));
+        iconLp.bottomMargin = Math.round(16 * d);
+        left.addView(icon, iconLp);
+        left.addView(title, wrap());
+        left.addView(subtitle, wrap());
+        LinearLayout.LayoutParams reasonLp = wrap();
+        reasonLp.topMargin = Math.round(10 * d);
+        left.addView(reasonLine, reasonLp);
+        right.addView(dots, wrap());
+        right.addView(message, wrap());
         LinearLayout.LayoutParams padLp = wrap();
         padLp.topMargin = Math.round(4 * d);
-        root.addView(pad, padLp);
+        right.addView(pad, padLp);
         askButton = new Button(this);
         askButton.setText("Ask a parent");
         askButton.setTextSize(18);
@@ -215,9 +234,52 @@ public class FamilyPinActivity extends Activity {
         LinearLayout.LayoutParams askLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 Math.round(48 * d));
         askLp.topMargin = Math.round(10 * d);
-        root.addView(askButton, askLp);
+        right.addView(askButton, askLp);
+        LinearLayout.LayoutParams leftLp = new LinearLayout.LayoutParams(Math.round(480 * d),
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        leftLp.rightMargin = Math.round(48 * d);
+        root.addView(left, leftLp);
+        root.addView(right, wrap());
         pad.getChildAt(4).requestFocus();   // start on 5, the middle of the pad
         return root;
+    }
+
+    /** Home's wallpaper, dimmed, so the cover reads as part of the launcher; plain dark without one. */
+    private android.graphics.drawable.Drawable backdrop() {
+        return backdrop(this, 0xD9101418);
+    }
+
+    /** Home's wallpaper under a dark layer of this colour; the colour alone, nearly opaque, without one. */
+    static android.graphics.drawable.Drawable backdrop(Context ctx, int dimColor) {
+        android.graphics.drawable.ColorDrawable dim = new android.graphics.drawable.ColorDrawable(dimColor);
+        try {
+            java.io.File dir = Config.dir(ctx);
+            java.io.File f = dir == null ? null : new java.io.File(dir, Config.WALLPAPER_NAME);
+            if (f != null && f.isFile()) {
+                android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+                o.inSampleSize = 4;   // blurred by the dim anyway; a quarter keeps it to a few hundred KB
+                android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeFile(f.getPath(), o);
+                if (b != null) {
+                    return new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{
+                            new android.graphics.drawable.BitmapDrawable(ctx.getResources(), b), dim});
+                }
+            }
+        } catch (RuntimeException | OutOfMemoryError e) {
+            Log.w("FamilyPin", "no backdrop: " + e);
+        }
+        return new android.graphics.drawable.ColorDrawable(0xF2101418);
+    }
+
+    /** The app's banner (TV apps have one) or its icon; null for our own screens and inputs. */
+    private android.graphics.drawable.Drawable picture() {
+        if (pkg == null || getPackageName().equals(pkg) || key != null) return null;
+        try {
+            PackageManager pm = getPackageManager();
+            android.graphics.drawable.Drawable b = pm.getApplicationBanner(pkg);
+            return b != null ? b : pm.getApplicationIcon(pkg);
+        } catch (PackageManager.NameNotFoundException e) {
+            return null;
+        }
     }
 
     private TextView text(int sp, boolean bold) {
@@ -332,26 +394,93 @@ public class FamilyPinActivity extends Activity {
     }
 
     /** Ask a parent: the child says why first, from a short list, so the phone shows more than the app's name. */
+    /** A picture for each reason, in REASONS' order. */
+    private static final String[] REASON_ICONS = {"\uD83D\uDCDA", "\uD83E\uDDF9", "\uD83D\uDC6A", "\uD83D\uDE4B"};
+
+    /** Why the child asks: four big cards in a row, in the PIN screen's colours. Back closes it without asking. */
     private void startAsk() {
         if (!canAsk() || asked) return;
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("Why are you asking?")
-                .setItems(REASONS, (dlg, which) -> {
-                    reason = REASONS[which];
-                    if (canAsk() && !asked) register(true);
-                })
-                .show();
+        float d = getResources().getDisplayMetrics().density;
+        android.app.Dialog dlg = new android.app.Dialog(this, android.R.style.Theme_Translucent_NoTitleBar_Fullscreen);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER);
+        box.setBackground(backdrop(this, 0xF2101418));   // the PIN screen must not show through
+        TextView q = text(30, true);
+        q.setText("Why are you asking?");
+        box.addView(q, wrap());
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams rowLp = wrap();
+        rowLp.topMargin = Math.round(28 * d);
+        box.addView(row, rowLp);
+        for (int i = 0; i < REASONS.length; i++) {
+            final String r = REASONS[i];
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.VERTICAL);
+            card.setGravity(Gravity.CENTER);
+            card.setFocusable(true);
+            card.setClickable(true);
+            card.setBackground(cardBackground(d));
+            int pad = Math.round(12 * d);
+            card.setPadding(pad, pad, pad, pad);
+            TextView icon = text(48, false);
+            icon.setText(REASON_ICONS[i]);
+            TextView label = text(19, true);
+            label.setText(r);
+            label.setDuplicateParentStateEnabled(true);
+            label.setTextColor(new android.content.res.ColorStateList(
+                    new int[][]{{android.R.attr.state_focused}, {}}, new int[]{0xFF101418, Color.WHITE}));
+            card.addView(icon, wrap());
+            LinearLayout.LayoutParams labelLp = wrap();
+            labelLp.topMargin = Math.round(10 * d);
+            card.addView(label, labelLp);
+            card.setOnClickListener(v -> {
+                dlg.dismiss();
+                reason = r;
+                if (canAsk() && !asked) register(true);
+            });
+            LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(Math.round(190 * d), Math.round(170 * d));
+            cardLp.setMargins(Math.round(10 * d), 0, Math.round(10 * d), 0);
+            row.addView(card, cardLp);
+        }
+        TextView back = text(16, false);
+        back.setAlpha(0.6f);
+        back.setText("Back to the PIN");
+        LinearLayout.LayoutParams backLp = wrap();
+        backLp.topMargin = Math.round(24 * d);
+        box.addView(back, backLp);
+        dlg.setContentView(box);
+        dlg.show();
+        row.getChildAt(0).requestFocus();
+    }
+
+    private static StateListDrawable cardBackground(float d) {
+        GradientDrawable normal = new GradientDrawable();
+        normal.setCornerRadius(20 * d);
+        normal.setColor(0x26FFFFFF);
+        GradientDrawable focused = new GradientDrawable();
+        focused.setCornerRadius(20 * d);
+        focused.setColor(0xFFFFFFFF);
+        focused.setStroke(Math.round(4 * d), 0xFF6EC1FF);
+        StateListDrawable s = new StateListDrawable();
+        s.addState(new int[]{android.R.attr.state_focused}, focused);
+        s.addState(new int[]{}, normal);
+        return s;
     }
 
     private void pollAsk() {
         String id = askId;
         if (id == null) return;
         asker.execute(() -> {
-            String state = FamilyCompanion.askState(this, id);
+            org.json.JSONObject answer = FamilyCompanion.askState(this, id);
+            String state = answer == null ? null : answer.optString("state", null);
+            int minutes = answer == null ? 0 : answer.optInt("minutes", 0);
             runOnUiThread(() -> {
                 if (!id.equals(askId)) return;
                 if ("allowed".equals(state)) {
                     endAsk(false);
+                    allowedMinutes = minutes;
                     onUnlocked();
                 } else if ("denied".equals(state)) {
                     endAsk(false);
@@ -379,21 +508,41 @@ public class FamilyPinActivity extends Activity {
         if (askButton != null) askButton.setText("Ask a parent");
     }
 
-    /** Bedtime or a used-up daily limit, after the app's name; empty for the ordinary lock. */
+    /** Bedtime, a used-up daily limit or when the app opens, under its name; empty for the ordinary lock. */
     private String why() {
         // A fresh store: the screen outlives a change of who is watching, and each child has their own rules.
-        String r = new FamilyStore(this).policy().reason(key != null ? key : pkg, java.time.ZonedDateTime.now());
-        if ("bedtime".equals(r)) return " · Bedtime";
-        if ("limit".equals(r)) return " · Time's up for today";
-        return "";
+        FamilyStore st = new FamilyStore(this);
+        java.time.ZonedDateTime now = java.time.ZonedDateTime.now(st.zone());
+        FamilyPolicy.Opens o = st.policy().opens(key != null ? key : pkg, now);
+        if (o == null) return "";
+        switch (o.why) {
+            case "locked": return "The TV is locked";
+            case "bedtime": return o.at == null ? "Bedtime" : "Bedtime until " + when(o.at, now);
+            case "limit": return "Time's up for today";
+            default: return o.at == null ? "" : "Opens without the PIN " + when(o.at, now);
+        }
+    }
+
+    /** "at 3:00 PM", "tomorrow at 7:00 AM", "Monday at 3:00 PM": for a child waiting. */
+    static String when(java.time.LocalDateTime at, java.time.ZonedDateTime now) {
+        String time = java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US).format(at);
+        long days = java.time.temporal.ChronoUnit.DAYS.between(now.toLocalDate(), at.toLocalDate());
+        if (days == 0) return "at " + time;
+        if (days == 1) return "tomorrow at " + time;
+        return at.getDayOfWeek().getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.US) + " at " + time;
     }
 
     private void refresh() {
         long lock = store.lockoutLeft();
         switch (mode) {
             case MODE_SET:
-                title.setText(firstEntry == null ? "Choose a new PIN" : "Enter the new PIN again");
-                subtitle.setText(firstEntry == null ? FamilyPin.MIN_LENGTH + " to " + FamilyPin.MAX_LENGTH + " digits, then OK" : "");
+                boolean welcome = !store.hasPin();   // the first run: say what this is before asking for a PIN
+                title.setText(firstEntry == null ? (welcome ? "Welcome: choose a parent PIN" : "Choose a new PIN")
+                        : "Enter the new PIN again");
+                subtitle.setText(firstEntry != null ? ""
+                        : welcome ? "Parents use it to open settings, inputs and locked apps. " + FamilyPin.MIN_LENGTH
+                                + " to " + FamilyPin.MAX_LENGTH + " digits, then OK. The Parent tile sets the rules."
+                        : FamilyPin.MIN_LENGTH + " to " + FamilyPin.MAX_LENGTH + " digits, then OK");
                 break;
             case MODE_PARENT:
                 title.setText("Parent PIN");
@@ -402,9 +551,17 @@ public class FamilyPinActivity extends Activity {
             default:
                 title.setText("Enter PIN");
                 subtitle.setText(getPackageName().equals(pkg) ? "Launcher settings"
-                        : (key != null && key.startsWith(FamilyPolicy.INPUT_KEY)
-                        ? FamilyTileActivity.label(this, key.substring(FamilyPolicy.INPUT_KEY.length())) : appLabel(pkg)) + why());
+                        : key != null && key.startsWith(FamilyPolicy.INPUT_KEY)
+                        ? FamilyTileActivity.label(this, key.substring(FamilyPolicy.INPUT_KEY.length())) : appLabel(pkg));
         }
+        String w = mode == MODE_LAUNCH || mode == MODE_COVER ? why() : "";
+        reasonLine.setText(w);
+        reasonLine.setVisibility(w.isEmpty() ? View.GONE : View.VISIBLE);
+        // Amber for a rule that says no right now; blue for a time the app opens by itself.
+        reasonLine.setTextColor(w.startsWith("Opens") ? 0xFF9AD0FF : 0xFFFFD27A);
+        android.graphics.drawable.Drawable pic = mode == MODE_LAUNCH || mode == MODE_COVER ? picture() : null;
+        icon.setImageDrawable(pic);
+        icon.setVisibility(pic == null ? View.GONE : View.VISIBLE);
         askButton.setVisibility(canAsk() ? View.VISIBLE : View.GONE);
         StringBuilder s = new StringBuilder();
         for (int i = 0; i < entry.length(); i++) s.append('●');
@@ -526,6 +683,14 @@ public class FamilyPinActivity extends Activity {
         onUnlocked();
     }
 
+    /** A parent's Allow from the page for this many minutes; 0 for the PIN or an Allow for the visit. */
+    private int allowedMinutes;
+
+    private void grant(String p) {
+        if (allowedMinutes > 0) FamilyGate.grantFor(p, allowedMinutes * 60_000L);
+        else FamilyGate.grant(p);
+    }
+
     private void onUnlocked() {
         switch (mode) {
             case MODE_PARENT:
@@ -535,12 +700,12 @@ public class FamilyPinActivity extends Activity {
             case MODE_COVER:
                 if (getPackageName().equals(pkg)) FamilyParentActivity.openSession();   // launcher settings
                 else if (pkg != null) {
-                    FamilyGate.grant(pkg);
+                    grant(pkg);
                     reopen();
                 }
                 break;
             default:
-                if (pkg != null) FamilyGate.grant(pkg);
+                if (pkg != null) grant(pkg);
                 if (target != null) {
                     try {
                         startActivity(target);

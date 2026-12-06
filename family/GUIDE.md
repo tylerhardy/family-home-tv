@@ -21,13 +21,13 @@ here is in the **Parent** tile on the TV, behind the PIN, and on the parent page
 - **Free time** starts and ends by itself. The TV warns on screen before it ends.
 - **Free time now** grants free time on the spot, for 30 minutes to 2 hours: after chores, on a sick day.
 - **Skip the next free time** cancels one day's, without changing the hours.
-- **Lock TV now** puts everything behind the PIN, Open apps and the inputs too, until you unlock it.
+- **Lock TV now** puts everything behind the PIN, Always open apps and the inputs too, until you unlock it.
 - **Bedtime** does the same every night, from the hours you set until morning, with warnings before it starts. Any
   PIN unlock from before bedtime ends when it starts. **Skip the next bedtime** lets one night run late, and
   **Friday and Saturday nights** can have later hours of their own. Over the last five minutes the screen dims a
   little more each minute (**Dim the screen before bedtime** turns that off).
 - **Daily limits** give an app a number of minutes a day, counted while it is on screen. The TV warns before they
-  run out; after that, the app asks for the PIN until midnight, even an Open app. Typing the PIN lets it run on
+  run out; after that, the app asks for the PIN until midnight, even an Always open app. Typing the PIN lets it run on
   for that visit. An input tile (a console, say) can have a limit too, counted while that input is on screen. An app
   with a limit shows what is left on its Home tile, and **+15** and **+30** on the page give
   more for today only, which opens the app again if it was covered.
@@ -82,7 +82,9 @@ On a phone, **Add to Home Screen** makes it an app icon.
   back on; if it doesn't, run `family/tools/check.sh --fix` from a computer (it needs ADB).
 - **The page says the TV was last seen a while ago.** The TV is off, in deep standby, or off the network. The TV
   itself keeps working without the page.
-- **Forgot the PIN.** From a computer with ADB, clear the launcher's data (`tools/tv.py 'pm clear com.gathin.tvhome'`)
-  and run `family/tools/setup.sh` again, which turns its services back on. Then set a new PIN in the Parent tile.
-  Clearing the data also forgets the rules and the pairing with the page, so set those again
+- **Forgot the PIN.** On the parent page, TV tab, Parent PIN: type a new one twice and press Set the PIN. The TV
+  must be on; it says on screen that the PIN changed, the page's log records it, and the alerts, if set up, tell
+  every parent. The rules stay as they are. Without the page: from a computer with ADB, clear the launcher's data
+  (`tools/tv.py 'pm clear com.gathin.tvhome'`) and run `family/tools/setup.sh` again, which turns its services back
+  on. Then set a new PIN in the Parent tile. Clearing the data also forgets the rules and the pairing with the page, so set those again
   (`family/tools/companion-pair.sh`).

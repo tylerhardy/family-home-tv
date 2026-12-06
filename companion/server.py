@@ -20,7 +20,8 @@ so a parent can Allow it from the page (PUT /api/ask) without typing the PIN in 
 on that screen sends the same id with asked=true, which also sends a phone alert through Discord or ntfy when
 either is set up (at most once per PING_GAP seconds; see Notifier). Leaving the screen cancels it (DELETE /tv/ask?id=...); a request the TV
 stops polling for ASK_STALE seconds lapses. One request at a time, the newest wins; an Allow is good for that one
-request. In memory only: a restart drops them, and the PIN still works.
+request. An Allow may carry minutes (ALLOW_MINUTES): the TV then ends the unlock after that long, even mid-visit;
+without them it lasts the visit, as a PIN does. In memory only: a restart drops them, and the PIN still works.
 
 The document has a revision. Whoever writes bumps it; last write wins. The TV holds GET /tv/wait open (up to WAIT_S
 seconds); it answers the moment the page changes something (settings, a message, a snapshot request), and the TV then
@@ -43,6 +44,13 @@ the Google TV phone app uses), not through the launcher. PUT /api/remote/pair st
 and PUT /api/remote/pair {code} finishes it; the client certificate and a 'paired' marker live in DIR/remote/.
 PUT /api/remote {key} or {text}; GET /api/remote is the connection state.
 
+Alerts: PUT /api/alert-test sends a test alert to each channel set up (Notifier) and answers which took it; at
+most one every 10 s. /api/state lists the channels under "alerts".
+
+PIN: PUT /api/pin {pin} sets a new parent PIN on the TV, for a forgotten one. The server hashes it the way the
+launcher does (pin_hash) and sends only the hash, as a "pin" command; the TV stores it, clears any lockout and
+says so on screen. The activity log and the alert channels record that it changed, never the PIN or its hash.
+
 Standard library only (plus the openssl CLI the image has), so the container is just python:3-slim.
 """
 import argparse
@@ -57,6 +65,7 @@ import re
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -94,6 +103,7 @@ DEFAULTS = {
     "limits": None,               # daily limits: {package: minutes a day}; null until the TV sends them
     "bed_on": True,               # bedtime: every night from bed_start to bed_end everything asks for the PIN
     "bed_dim": True,              # the screen dims over the five minutes before bedtime
+    "bed_off": 0,                 # minutes after bedtime starts that the TV turns off (sleep timer); 0 for never
     "bed_start": "00:00",         # start equal to end: no bedtime set
     "bed_end": "00:00",
     "bed_skip": None,             # YYYY-MM-DD, the night (by its start date) bedtime is skipped
@@ -106,7 +116,13 @@ DEFAULTS = {
 }
 PROFILE_ID = re.compile(r"^[a-z0-9]{1,12}$")
 MAX_PROFILES, PROFILE_NAME = 6, 24
+# A child's picture; null means the one avatar_for() picks from the id, the same on the TV and the page.
+AVATARS = ("🦊", "🐼", "🦁", "🐸", "🐙", "🦄", "🐯", "🐧")
 WEEKEND_DAYS, WEEKEND_NIGHTS = (5, 6), (4, 5)   # date.weekday(): free time Sat and Sun, bedtime Fri and Sat nights
+BED_OFF_CHOICES = (0, 15, 30, 60)  # the launcher's FamilyPolicy.BED_OFF_CHOICES
+ALLOW_MINUTES = (15, 30, 60)      # an Allow for this long; none for the visit
+PIN_ITERATIONS = 20_000          # the launcher's FamilyPin.ITERATIONS
+PIN_FORMAT = re.compile(r"^[0-9]{4,8}$")
 COMMANDS = ("home", "off", "on", "volume", "mute", "unmute", "input", "menu", "sources", "profile")
 # Remote keys the TV's remote service drops (its key map lacks them) or never sends: the launcher opens their
 # panel instead, as a command.
@@ -121,6 +137,14 @@ SILENT_S = 600                    # screen on this long with no report from the 
 SESSION_DAYS, SESSIONS_MAX = 30, 20
 COOKIE = "fht_session"
 LOCK_AFTER, LOCK_MAX_S = 5, 900   # wrong passwords before the login locks; the longest lock
+
+
+def pin_hash(pin, salt=None):
+    """The launcher's FamilyPin.hash: "iterations:salt:hash", PBKDF2-HMAC-SHA256, 16-byte salt, base64."""
+    import base64
+    salt = salt or secrets.token_bytes(16)
+    key = hashlib.pbkdf2_hmac("sha256", pin.encode(), salt, PIN_ITERATIONS, 32)
+    return f"{PIN_ITERATIONS}:{base64.b64encode(salt).decode()}:{base64.b64encode(key).decode()}"
 
 
 class Auth:
@@ -434,25 +458,28 @@ class Asks:
         return True
 
     def poll(self, rid, t):
-        """The TV's view of its request. An Allow is handed over once, then the request is used up."""
+        """The TV's view of its request: (state, minutes). An Allow is handed over once, then the request is used
+        up; its minutes are None for an Allow that lasts the visit."""
         self.expire(t)
         if not self.cur or self.cur["id"] != rid:
-            return "expired"
+            return "expired", None
         self.cur["seen"] = t
         state = self.cur["state"]
         if state == "allowed":
             self.cur["state"] = "used"
-        return state
+            return state, self.cur.get("minutes")
+        return state, None
 
     def cancel(self, rid):
         if self.cur and self.cur["id"] == rid:
             self.cur = None
 
-    def answer(self, rid, allow, t):
+    def answer(self, rid, allow, t, minutes=None):
         self.expire(t)
         if not self.cur or self.cur["id"] != rid or self.cur["state"] != "pending":
             return False
         self.cur["state"] = "allowed" if allow else "denied"
+        self.cur["minutes"] = minutes if allow else None
         return True
 
     def public(self, t):
@@ -493,9 +520,10 @@ class Notifier:
     NTFY_URL is the topic URL, such as https://ntfy.sh/a-long-random-topic, and NTFY_TOKEN_FILE optionally names a
     file holding an access token. NOTIFY_EVENTS picks what is sent: ask (a child pressed Ask a parent), lockout
     (too many wrong PINs), weekly (the summary WEEKLY_SUMMARY schedules) and silent (the remote sees the screen on
-    but the launcher has stopped reporting, so the PIN may be off); all four by default.
+    but the launcher has stopped reporting, so the PIN may be off) and pin (a new PIN was set from the page); all
+    five by default.
     """
-    EVENTS = ("ask", "lockout", "weekly", "silent")
+    EVENTS = ("ask", "lockout", "weekly", "silent", "pin")
 
     def __init__(self, discord=None, ntfy=None, ntfy_token=None, page=None, events=EVENTS):
         self.discord, self.ntfy, self.ntfy_token, self.page = discord, ntfy, ntfy_token, page
@@ -509,27 +537,39 @@ class Notifier:
             return
         threading.Thread(target=self._post, args=(title, text, priority, tags), daemon=True).start()
 
+    def test(self):
+        """A test alert from the page, whatever NOTIFY_EVENTS says, sent now: {channel: None, or what went wrong}."""
+        return self._post("Test alert", "Alerts from the TV's parent page reach this channel.", 3, ("white_check_mark",))
+
     def _post(self, title, text, priority, tags):
         page = self.page if self.page and self.page.startswith("http") else None
+        out = {}
         if self.discord:
             body = {"content": f"📺 **{title}** {text}" + (f" {page}" if page else ""), "allowed_mentions": {"parse": []}}
-            self._call("discord", self.discord, body, {})
+            out["Discord"] = self._call("discord", self.discord, body, {})
         if self.ntfy:
             base, _, topic = self.ntfy.rstrip("/").rpartition("/")
             body = {"topic": topic, "title": title, "message": text, "priority": priority, "tags": list(tags)}
             if page:
                 body["click"] = page
             headers = {"Authorization": "Bearer " + self.ntfy_token} if self.ntfy_token else {}
-            self._call("ntfy", base, body, headers)
+            out["ntfy"] = self._call("ntfy", base, body, headers)
+        return out
 
     @staticmethod
     def _call(name, url, body, headers):
+        """None when the channel took it, else a short reason (never the URL, which holds the webhook's secret)."""
         req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                                      headers={"Content-Type": "application/json", "User-Agent": "tv-companion"} | headers)
         try:
             urllib.request.urlopen(req, timeout=10).close()
+            return None
+        except urllib.error.HTTPError as e:
+            sys.stderr.write("%s alert failed: HTTP %s\n" % (name, e.code))
+            return f"the channel answered {e.code}"
         except Exception as e:
             sys.stderr.write("%s alert failed: %s\n" % (name, type(e).__name__))
+            return "could not reach it (" + type(e).__name__ + ")"
 
 
 def _access(acc, where="access"):
@@ -601,7 +641,10 @@ def _profiles(ps):
         pins = p.get("pins") or {}
         if not isinstance(pins, dict) or set(pins) - set(INPUT_TILES):
             raise ValueError(f"{w}.pins names the tiles " + ", ".join(INPUT_TILES))
-        out.append({"id": p["id"], "name": name, "access": _access(p.get("access", {}), w + ".access"),
+        av = p.get("avatar")
+        if av is not None and av not in AVATARS:
+            raise ValueError(f"{w}.avatar must be one of the pictures, or null")
+        out.append({"id": p["id"], "name": name, "avatar": av, "access": _access(p.get("access", {}), w + ".access"),
                     "limits": _limits(p.get("limits") or {}, w + ".limits"),
                     "bed_start": _hhmm(p.get("bed_start", DEFAULTS["bed_start"]), w + ".bed_start"),
                     "bed_end": _hhmm(p.get("bed_end", DEFAULTS["bed_end"]), w + ".bed_end"),
@@ -684,6 +727,12 @@ def validate(s):
     out["limits"] = _limits(s.get("limits"))
     out["bed_on"] = bool(s.get("bed_on", True))
     out["bed_dim"] = bool(s.get("bed_dim", True))
+    off = s.get("bed_off", 0)
+    if off is None:
+        off = 0
+    if isinstance(off, bool) or not isinstance(off, int) or off not in BED_OFF_CHOICES:
+        raise ValueError(f"bed_off must be one of {BED_OFF_CHOICES}")
+    out["bed_off"] = off
     for k in ("bed_start", "bed_end"):
         out[k] = _hhmm(s.get(k, DEFAULTS[k]), k)
     bskip = s.get("bed_skip")
@@ -736,6 +785,8 @@ class Handler(BaseHTTPRequestHandler):
     message = None                # {"id": epoch ms, "text", "at": epoch s}; ids survive a restart's reset
     ha_sha = None                 # SHA-256 of the Home Assistant token; /ha/ refuses everything without it
     notifier = Notifier()         # no channels until main() reads the settings: silent
+    alert_tested = 0.0            # when the page last sent a test alert
+    pin_set = 0.0                 # when the page last sent a new PIN
     hub = None
     wol_mac = None
     wol_ip = None
@@ -1066,10 +1117,12 @@ class Handler(BaseHTTPRequestHandler):
                 c = Handler.command
                 cmd = {k: c.get(k) for k in ("id", "action", "value", "state", "error")} if c \
                     and time.time() - c["at"] < 120 else None
+                if cmd and cmd["action"] == "pin":
+                    cmd["value"] = None     # the PIN's hash goes to the TV only
                 return self.send(200, dict(self.store.doc, own_login=not self.auth.trust_proxy,
                                           ask=self.asks.public(time.time()), message=last,
                                            status=self.public_status(), snap=self.public_snap(), command=cmd,
-                                           remote=self.remote_state()))
+                                           remote=self.remote_state(), alerts=self.notifier.channels()))
         if path == "/api/remote":
             return self.send(200, self.remote_state())
         if path == "/api/activity":
@@ -1108,7 +1161,8 @@ class Handler(BaseHTTPRequestHandler):
             if not rid:
                 return self.send(400, {"error": "id"})
             with LOCK:
-                return self.send(200, {"state": self.asks.poll(rid.group(1), time.time())})
+                state, minutes = self.asks.poll(rid.group(1), time.time())
+                return self.send(200, {"state": state} | ({"minutes": minutes} if minutes else {}))
         if path == "/tv/settings":
             if not self.tv_ok():
                 return self.send(401, {"error": "token"})
@@ -1201,6 +1255,32 @@ class Handler(BaseHTTPRequestHandler):
                     c["state"] = "done" if data.get("ok") else "failed"
                     c["error"] = short(data.get("error"), 160)
                 return self.send(200, {"ok": True})
+            if path == "/api/pin":
+                pin = data.get("pin")
+                if not isinstance(pin, str) or not PIN_FORMAT.match(pin):
+                    raise ValueError("the PIN is 4 to 8 digits")
+                now_s = time.time()
+                with LOCK:
+                    if now_s - Handler.pin_set < 10:
+                        raise ValueError("one PIN change every 10 seconds")
+                    Handler.pin_set = now_s
+                cid = self.queue_command("pin", f"{len(pin)}:{pin_hash(pin)}", log=False)
+                by = self.who()
+                with LOCK:
+                    self.activity.add("pin", by=by)
+                self.notifier.send("pin", "The TV's PIN was changed",
+                                   "A new parent PIN was set from the parent page" + (f" by {by}." if by else "."),
+                                   priority=4, tags=("key",))
+                return self.send(200, {"id": cid})
+            if path == "/api/alert-test":
+                now_s = time.time()
+                with LOCK:
+                    if now_s - Handler.alert_tested < 10:
+                        raise ValueError("one test alert every 10 seconds")
+                    Handler.alert_tested = now_s
+                if not self.notifier.channels():
+                    return self.send(200, {"sent": {}, "note": "No alert channel is set up: see NTFY_URL and DISCORD_WEBHOOK_FILE."})
+                return self.send(200, {"sent": self.notifier.test()})
             if path == "/api/snapshot":
                 with LOCK:
                     sid = int(time.time() * 1000)
@@ -1219,14 +1299,17 @@ class Handler(BaseHTTPRequestHandler):
                 sys.stderr.write("message sent by %s\n" % (self.who()))
                 return self.send(200, {"ok": True})
             if path == "/api/ask":
-                rid, answer = data.get("id"), data.get("answer")
+                rid, answer, minutes = data.get("id"), data.get("answer"), data.get("minutes")
                 if not isinstance(rid, str) or answer not in ("allow", "deny"):
                     raise ValueError("id and answer (allow or deny) are required")
+                if minutes is not None and (answer != "allow" or minutes not in ALLOW_MINUTES
+                                            or isinstance(minutes, bool)):
+                    raise ValueError(f"minutes go with allow and are one of {ALLOW_MINUTES}")
                 with LOCK:
                     label = self.asks.cur["label"] if self.asks.cur and self.asks.cur["id"] == rid else None
-                    ok = self.asks.answer(rid, answer == "allow", time.time())
+                    ok = self.asks.answer(rid, answer == "allow", time.time(), minutes)
                     if ok:
-                        self.activity.add(answer, label=label)
+                        self.activity.add(answer, label=label, **({"minutes": minutes} if minutes else {}))
                 if not ok:
                     sys.stderr.write("ask %s refused: no longer waiting\n" % answer)
                     return self.send(409, {"error": "that request is no longer waiting"})

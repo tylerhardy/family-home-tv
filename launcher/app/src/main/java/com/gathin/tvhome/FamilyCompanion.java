@@ -324,11 +324,13 @@ final class FamilyCompanion {
     }
 
     /** pending, allowed, denied, used or expired; null if the server can't be reached. Blocking. */
-    static String askState(Context ctx, String id) {
+    /** The page's answer: {"state": pending|allowed|denied|used|expired, "minutes": n for a timed Allow}; null
+     *  when the server can't be reached. */
+    static JSONObject askState(Context ctx, String id) {
         SharedPreferences p = prefs(ctx);
         try {
             Reply r = call(p.getString(URL_KEY, "") + "/tv/ask?id=" + id, "GET", p.getString(TOKEN, ""), null);
-            return r.code == 200 ? new JSONObject(r.body).getString("state") : null;
+            return r.code == 200 ? new JSONObject(r.body) : null;
         } catch (Exception e) {
             return null;
         }
@@ -387,13 +389,16 @@ final class FamilyCompanion {
         s.put("inputs", tiles);
         s.put("bed_on", store.bedOn());
         s.put("bed_dim", store.bedDim());
+        s.put("bed_off", store.bedOff());
         LocalDate bedSkip = store.bedSkip();
         s.put("bed_skip", bedSkip == null ? JSONObject.NULL : bedSkip.toString());
         s.put("window_weekend", hours(store.windowWeekendStart(), store.windowWeekendEnd()));
         JSONArray profiles = new JSONArray();
         for (Map.Entry<String, String> e : store.profiles().entrySet()) {
             FamilyStore ps = FamilyStore.of(ctx, e.getKey());
-            JSONObject p = new JSONObject().put("id", e.getKey()).put("name", e.getValue());
+            String av = store.avatarChosen(e.getKey());
+            JSONObject p = new JSONObject().put("id", e.getKey()).put("name", e.getValue())
+                    .put("avatar", av == null ? JSONObject.NULL : av);
             rulesOut(ps, apps, p);
             JSONObject pins = new JSONObject();
             Set<String> locked = ps.lockedInputs();
@@ -493,6 +498,7 @@ final class FamilyCompanion {
                 store.renameProfile(id, name);
             }
             keep.add(id);
+            if (p.has("avatar")) store.setAvatar(id, p.isNull("avatar") ? null : p.optString("avatar"));
             FamilyStore ps = FamilyStore.of(ctx, id);
             rulesIn(ps, p);
             JSONObject pins = p.optJSONObject("pins");
@@ -568,6 +574,7 @@ final class FamilyCompanion {
             }
             if (s.has("bed_on") && s.getBoolean("bed_on") != store.bedOn()) store.setBedOn(s.getBoolean("bed_on"));
             if (s.has("bed_dim") && s.getBoolean("bed_dim") != store.bedDim()) store.setBedDim(s.getBoolean("bed_dim"));
+            if (s.has("bed_off") && s.optInt("bed_off", 0) != store.bedOff()) store.setBedOff(s.optInt("bed_off", 0));
             if (s.has("bed_skip")) {
                 LocalDate bk = s.isNull("bed_skip") ? null : LocalDate.parse(s.getString("bed_skip"));
                 if (bk == null ? store.bedSkip() != null : !bk.equals(store.bedSkip())) store.setBedSkip(bk);

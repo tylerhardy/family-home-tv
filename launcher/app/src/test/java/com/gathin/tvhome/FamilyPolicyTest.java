@@ -374,4 +374,87 @@ public class FamilyPolicyTest {
         assertEquals(0.55f, FamilyPolicy.windDownAlpha(1), 0.001f);
         assertEquals(0f, FamilyPolicy.windDownAlpha(0), 0f);
     }
+
+    @Test
+    public void pinScreenSaysWhenAFreeAppOpens() {
+        FamilyPolicy p = policy("15:00", "18:00");
+        FamilyPolicy.Opens before = p.opens(NETFLIX, at("2026-12-02T10:00:00"));
+        assertEquals("pin", before.why);
+        assertEquals(java.time.LocalDateTime.parse("2026-12-02T15:00:00"), before.at);
+        // After today's free time, the next is tomorrow's.
+        assertEquals(java.time.LocalDateTime.parse("2026-12-03T15:00:00"), p.opens(NETFLIX, at("2026-12-02T19:00:00")).at);
+        // An app that is never free has nothing to wait for; one that is open now has no PIN screen.
+        assertEquals(null, p.opens(YOUTUBE, at("2026-12-02T10:00:00")).at);
+        assertEquals(null, p.opens(NETFLIX, at("2026-12-02T16:00:00")));
+    }
+
+    @Test
+    public void pinScreenSaysWhenBedtimeEnds() {
+        FamilyPolicy.Window bed = new FamilyPolicy.Window(LocalTime.parse("20:30"), LocalTime.parse("07:00"), ZONE,
+                EnumSet.allOf(DayOfWeek.class));
+        FamilyPolicy p = new FamilyPolicy(Collections.singleton(HOME), Collections.emptySet(), Collections.singleton(NETFLIX),
+                new FamilyPolicy.Window(LocalTime.parse("15:00"), LocalTime.parse("18:00"), ZONE, EnumSet.allOf(DayOfWeek.class)),
+                null, false, bed, Collections.emptyMap(), Collections.emptyMap());
+        FamilyPolicy.Opens o = p.opens(NETFLIX, at("2026-12-02T21:00:00"));
+        assertEquals("bedtime", o.why);
+        assertEquals(java.time.LocalDateTime.parse("2026-12-03T07:00:00"), o.at);
+    }
+
+    @Test
+    public void skippedFreeTimeIsNotPromised() {
+        FamilyPolicy.Window w = new FamilyPolicy.Window(LocalTime.parse("15:00"), LocalTime.parse("18:00"), ZONE,
+                EnumSet.allOf(DayOfWeek.class), true, java.time.LocalDate.parse("2026-12-02"));
+        FamilyPolicy p = new FamilyPolicy(Collections.singleton(HOME), Collections.singleton(NETFLIX), w);
+        assertEquals(java.time.LocalDateTime.parse("2026-12-03T15:00:00"), p.opens(NETFLIX, at("2026-12-02T10:00:00")).at);
+    }
+
+    @Test
+    public void pinScreenWhenTextNamesTheDay() {
+        ZonedDateTime now = at("2026-12-02T10:00:00");   // a Wednesday
+        assertEquals("at 3:00 PM", FamilyPinActivity.when(java.time.LocalDateTime.parse("2026-12-02T15:00:00"), now));
+        assertEquals("tomorrow at 7:00 AM", FamilyPinActivity.when(java.time.LocalDateTime.parse("2026-12-03T07:00:00"), now));
+        assertEquals("Saturday at 3:00 PM", FamilyPinActivity.when(java.time.LocalDateTime.parse("2026-12-05T15:00:00"), now));
+    }
+
+    @Test
+    public void pageHashOfANewPinVerifiesHere() {
+        // server.py pin_hash("2468", bytes(range(16))); the same vector is in companion/test_server.py.
+        String fromPage = "20000:AAECAwQFBgcICQoLDA0ODw==:h0MGIi0q5Yg6v8canuFhgJi3oz+VBM6j4iE3OcidUnU=";
+        assertTrue(FamilyPin.validHash(fromPage));
+        assertTrue(FamilyPin.verify("2468", fromPage));
+        assertFalse(FamilyPin.verify("2469", fromPage));
+        assertTrue(FamilyPin.validHash(FamilyPin.hash("1234")));
+        assertFalse(FamilyPin.validHash("1:AAECAwQFBgcICQoLDA0ODw==:h0MGIi0q5Yg6v8canuFhgJi3oz+VBM6j4iE3OcidUnU="));
+        assertFalse(FamilyPin.validHash("20000:AAEC:h0MGIi0q5Yg6v8canuFhgJi3oz+VBM6j4iE3OcidUnU="));
+        assertFalse(FamilyPin.validHash("20000:AAECAwQFBgcICQoLDA0ODw=="));
+        assertFalse(FamilyPin.validHash(null));
+    }
+
+    @Test
+    public void bedOffCyclesThroughItsChoices() {
+        assertEquals(15, FamilyPolicy.nextBedOff(0));
+        assertEquals(30, FamilyPolicy.nextBedOff(15));
+        assertEquals(60, FamilyPolicy.nextBedOff(30));
+        assertEquals(0, FamilyPolicy.nextBedOff(60));
+        assertEquals(15, FamilyPolicy.nextBedOff(45));
+    }
+
+    @Test
+    public void leftAndRightHoldAtTheEndsOkGoesRound() {
+        int[] c = {0, 15, 30, 60};
+        assertEquals(30, FamilyParentActivity.step(c, 15, 1));
+        assertEquals(0, FamilyParentActivity.step(c, 15, -1));
+        assertEquals(0, FamilyParentActivity.step(c, 0, -1));
+        assertEquals(60, FamilyParentActivity.step(c, 60, 1));
+        assertEquals(0, FamilyParentActivity.step(c, 45, 1));
+        assertEquals(0, FamilyParentActivity.cycle(c, 60));
+        assertEquals(15, FamilyParentActivity.cycle(c, 0));
+    }
+
+    @Test
+    public void defaultAvatarMatchesThePage() {
+        // index.html: sum of the id's char codes, modulo the list; "a1" is 97 + 49 = 146, 146 % 8 = 2.
+        assertEquals("\uD83E\uDD81", FamilyStore.avatarFor("a1"));
+        assertEquals(8, FamilyStore.AVATARS.length);
+    }
 }

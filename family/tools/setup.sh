@@ -11,6 +11,8 @@
 #
 # Usage: TV_HOST=<tv ip> family/tools/setup.sh [app-release.apk]
 #   SKIP_DEBLOAT=1 leaves out step 3, for a set without a tested list (guided-setup.sh sets it).
+#   COMPANION_URL and COMPANION_TOKEN_FILE pair the TV with the parent page at the end (companion-pair.sh), while
+#   ADB is still on; without them, pair later.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [ -n "${TV_HOST:-}" ] || { echo "TV_HOST is not set" >&2; exit 2; }
@@ -50,3 +52,8 @@ fi
 
 echo "== 4. check"
 family/tools/check.sh
+
+if [ -n "${COMPANION_URL:-}" ]; then
+  echo "== 5. parent page"
+  family/tools/companion-pair.sh "$COMPANION_URL" "${COMPANION_TOKEN_FILE:?COMPANION_TOKEN_FILE is not set}"
+fi
