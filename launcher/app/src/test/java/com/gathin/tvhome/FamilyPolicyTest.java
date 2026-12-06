@@ -19,7 +19,7 @@ import java.util.Map;
 
 /** family: the free window and the lock rule. */
 public class FamilyPolicyTest {
-    private static final ZoneId ZONE = ZoneId.of("America/Boise");
+    private static final ZoneId ZONE = ZoneId.of("America/Ciudad_Juarez");
     private static final String NETFLIX = "com.netflix.ninja", YOUTUBE = "com.google.android.youtube.tv",
             HOME = "com.gathin.tvhome";
 
@@ -30,7 +30,7 @@ public class FamilyPolicyTest {
     }
 
     private static ZonedDateTime at(String iso) {
-        return ZonedDateTime.parse(iso + "-07:00[America/Boise]");
+        return ZonedDateTime.parse(iso + "-07:00[America/Ciudad_Juarez]");
     }
 
     @Test
@@ -320,5 +320,49 @@ public class FamilyPolicyTest {
         assertFalse(FamilyPolicy.reopensAfterPin(own, own, tv));
         assertFalse(FamilyPolicy.reopensAfterPin(tv, own, tv));
         assertFalse(FamilyPolicy.reopensAfterPin(null, own, tv));
+    }
+
+    private static FamilyPolicy.Window daily(String start, String end) {
+        return new FamilyPolicy.Window(LocalTime.parse(start), LocalTime.parse(end), ZONE, EnumSet.allOf(DayOfWeek.class));
+    }
+
+    @Test
+    public void weekendFreeTimeHasItsOwnHours() {
+        FamilyPolicy.Window w = daily("06:00", "08:00").withAlt(LocalTime.of(8, 0), LocalTime.of(11, 0), FamilyPolicy.WEEKEND_DAYS);
+        assertFalse(w.contains(at("2026-12-05T07:00:00")));   // Saturday
+        assertTrue(w.contains(at("2026-12-05T09:00:00")));
+        assertTrue(w.contains(at("2026-12-07T07:00:00")));    // Monday
+        assertFalse(w.contains(at("2026-12-07T09:00:00")));
+        assertEquals(120, w.minutesLeft(at("2026-12-05T09:00:00")));
+    }
+
+    @Test
+    public void weekendBedtimeFollowsTheNightItStarts() {
+        FamilyPolicy.Window b = daily("20:30", "07:00").withAlt(LocalTime.of(22, 0), LocalTime.of(8, 0), FamilyPolicy.WEEKEND_NIGHTS);
+        assertFalse(b.contains(at("2026-12-04T21:00:00")));   // Friday night, later bedtime
+        assertTrue(b.contains(at("2026-12-04T22:30:00")));
+        assertTrue(b.contains(at("2026-12-05T07:30:00")));    // Saturday morning: Friday's night runs to 08:00
+        assertTrue(b.contains(at("2026-12-06T07:30:00")));    // Sunday morning
+        assertTrue(b.contains(at("2026-12-06T21:00:00")));    // Sunday is a school night
+        assertFalse(b.contains(at("2026-12-07T07:30:00")));   // Monday morning: Sunday's night ended at 07:00
+        assertEquals(10, b.minutesUntilStart(at("2026-12-04T21:50:00")));
+        assertEquals(java.time.LocalDate.of(2026, 12, 4), b.nextStartDate(at("2026-12-04T21:00:00")));
+    }
+
+    @Test
+    public void equalWeekendHoursMeanNoneThen() {
+        FamilyPolicy.Window w = daily("06:00", "08:00").withAlt(LocalTime.MIDNIGHT, LocalTime.MIDNIGHT, FamilyPolicy.WEEKEND_DAYS);
+        assertFalse(w.contains(at("2026-12-05T07:00:00")));
+        assertTrue(w.contains(at("2026-12-04T07:00:00")));
+        assertEquals(java.time.LocalDate.of(2026, 12, 7), w.nextStartDate(at("2026-12-05T07:00:00")));
+    }
+
+    @Test
+    public void timeLeftReadsShort() {
+        assertEquals("Time's up", FamilyPolicy.timeLeftText(0));
+        assertEquals("1 min left", FamilyPolicy.timeLeftText(1));
+        assertEquals("25 min left", FamilyPolicy.timeLeftText(25 * 60));
+        assertEquals("1 h left", FamilyPolicy.timeLeftText(3600));
+        assertEquals("1 h 10 min left", FamilyPolicy.timeLeftText(70 * 60));
     }
 }

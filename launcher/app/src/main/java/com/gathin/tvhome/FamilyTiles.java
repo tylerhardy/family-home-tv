@@ -57,6 +57,38 @@ final class FamilyTiles {
         }
         boolean show = component != null && locked(card.getContext(), component);
         badge.setVisibility(show ? View.VISIBLE : View.GONE);
+        bindTimeLeft(frame, component);
+    }
+
+    /** A small pill in the tile's bottom-left corner with what is left of the app's daily limit today. */
+    private static void bindTimeLeft(FrameLayout frame, ComponentName component) {
+        android.widget.TextView pill = (android.widget.TextView) frame.getTag(R.id.family_time);
+        Context ctx = frame.getContext();
+        long secs = component == null || component.getPackageName().equals(ctx.getPackageName()) ? -1
+                : new FamilyStore(ctx).policy().limitSecondsLeft(component.getPackageName());
+        if (secs < 0) {
+            if (pill != null) pill.setVisibility(View.GONE);
+            return;
+        }
+        if (pill == null) {
+            float d = frame.getResources().getDisplayMetrics().density;
+            pill = new android.widget.TextView(ctx);
+            pill.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11);
+            pill.setTextColor(0xFFFFFFFF);
+            int px = Math.round(6 * d), py = Math.round(2 * d), m = Math.round(6 * d);
+            pill.setPadding(px, py, px, py);
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setCornerRadius(10 * d);
+            bg.setColor(0xB3000000);
+            pill.setBackground(bg);
+            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.START);
+            lp.setMargins(m, m, m, m);
+            frame.addView(pill, lp);
+            frame.setTag(R.id.family_time, pill);
+        }
+        pill.setText(FamilyPolicy.timeLeftText(secs));
+        pill.setVisibility(View.VISIBLE);
     }
 
     /**

@@ -23,8 +23,10 @@
 - **Free time.** Chosen apps open without the PIN during set hours, with on-screen warnings before the time ends.
   Grant extra time on the spot, or skip a day.
 - **Always-open apps** that never ask, and **Lock the TV now**, which puts everything behind the PIN.
-- **Bedtime.** Every night, everything asks for the PIN until morning, the game consoles too.
-- **Daily limits** per app: an hour of YouTube a day, say. When the time is used up, the app asks for the PIN.
+- **Bedtime.** Every night, everything asks for the PIN until morning, the game consoles too. Weekend nights and
+  weekend free time can have their own hours.
+- **Daily limits** per app: an hour of YouTube a day, say. The tile shows what is left; when it is used up, the app
+  asks for the PIN, and a parent can give 15 or 30 more minutes from the phone.
 - **Input tiles** for a console, a PC or game streaming, each with or without the PIN.
 - **Ask a parent.** A child on the PIN screen can send a request to your phone, and you allow it from there
   without typing the PIN in front of them. Alerts arrive through [ntfy](https://ntfy.sh) or Discord, with a

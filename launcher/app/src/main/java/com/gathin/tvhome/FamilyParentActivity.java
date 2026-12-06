@@ -218,15 +218,17 @@ public class FamilyParentActivity extends Activity {
         row("Start later (" + start.plusMinutes(30).format(CLOCK) + ")", () -> setWindow(start.plusMinutes(30), end));
         row("End earlier (" + end.minusMinutes(30).format(CLOCK) + ")", () -> setWindow(start, end.minusMinutes(30)));
         row("End later (" + end.plusMinutes(30).format(CLOCK) + ")", () -> setWindow(start, end.plusMinutes(30)));
+        weekendRows("Saturday and Sunday", start, end, 30, store.windowWeekendStart(), store.windowWeekendEnd(),
+                store::setWindowWeekend);
         row("Apps free in this time (" + store.freeApps().size() + ")", () -> showLocks(WINDOW));
-        note("Every day, " + store.zone().getId() + ". Warnings " + android.text.TextUtils.join(", ", store.warnings()) + " minutes before the end.");
+        note((store.windowWeekendStart() == null ? "Every day, " : "Weekdays, and other hours on weekends, ") + store.zone().getId() + ". Warnings " + android.text.TextUtils.join(", ", store.warnings()) + " minutes before the end.");
     }
 
     /** "8:30 PM to 7:00 AM", with "(off)" or the night skipped; "off" when no hours are set. */
     private String bedText() {
         LocalTime s = store.bedStart(), e = store.bedEnd();
         if (s.equals(e)) return "off";
-        String t = s.format(CLOCK) + " to " + e.format(CLOCK);
+        String t = s.format(CLOCK) + " to " + e.format(CLOCK) + weekendText(store.bedWeekendStart(), store.bedWeekendEnd());
         if (!store.bedOn()) return t + " (off)";
         java.time.LocalDate skip = store.bedSkip();
         if (skip != null && !skip.isBefore(java.time.LocalDate.now(store.zone()))) {
@@ -270,10 +272,42 @@ public class FamilyParentActivity extends Activity {
         row("Start later (" + start.plusMinutes(15).format(CLOCK) + ")", () -> setBed(start.plusMinutes(15), end));
         row("End earlier (" + end.minusMinutes(15).format(CLOCK) + ")", () -> setBed(start, end.minusMinutes(15)));
         row("End later (" + end.plusMinutes(15).format(CLOCK) + ")", () -> setBed(start, end.plusMinutes(15)));
+        weekendRows("Friday and Saturday nights", start, end, 15, store.bedWeekendStart(), store.bedWeekendEnd(),
+                store::setBedWeekend);
         row("No bedtime (clear the hours)", () -> setBed(LocalTime.MIDNIGHT, LocalTime.MIDNIGHT));
-        note("Every night, " + store.zone().getId() + ". Everything asks for the PIN, Always open apps and the inputs too; "
+        note((store.bedWeekendStart() == null ? "Every night, " : "School nights, and other hours on Friday and Saturday, ") + store.zone().getId() + ". Everything asks for the PIN, Always open apps and the inputs too; "
                 + "a PIN unlock from before ends when it starts. Warnings " + android.text.TextUtils.join(", ", store.warnings())
                 + " minutes ahead.");
+    }
+
+    /**
+     * The weekend's own hours under a window's rows: one row to start them from the everyday hours, then the same
+     * four nudges and a way back to "same as every day". Equal hours mean none on those days.
+     */
+    private void weekendRows(String days, LocalTime start, LocalTime end, int step, LocalTime ws, LocalTime we,
+                             java.util.function.BiConsumer<LocalTime, LocalTime> set) {
+        if (ws == null || we == null) {
+            row(days + ": same hours  (change)", () -> {
+                set.accept(start, end);
+                render();
+            });
+            return;
+        }
+        String now = ws.equals(we) ? "none" : ws.format(CLOCK) + " to " + we.format(CLOCK);
+        row(days + ": " + now + "  (same as every day)", () -> {
+            set.accept(null, null);
+            render();
+        });
+        row("    Start earlier (" + ws.minusMinutes(step).format(CLOCK) + ")", () -> { set.accept(ws.minusMinutes(step), we); render(); });
+        row("    Start later (" + ws.plusMinutes(step).format(CLOCK) + ")", () -> { set.accept(ws.plusMinutes(step), we); render(); });
+        row("    End earlier (" + we.minusMinutes(step).format(CLOCK) + ")", () -> { set.accept(ws, we.minusMinutes(step)); render(); });
+        row("    End later (" + we.plusMinutes(step).format(CLOCK) + ")", () -> { set.accept(ws, we.plusMinutes(step)); render(); });
+    }
+
+    /** " · weekends 9:00 AM to 11:00 AM" when the weekend has its own hours. */
+    private static String weekendText(LocalTime ws, LocalTime we) {
+        if (ws == null || we == null) return "";
+        return ws.equals(we) ? " · none on weekends" : " · weekends " + ws.format(CLOCK) + " to " + we.format(CLOCK);
     }
 
     private void setBed(LocalTime start, LocalTime end) {
@@ -450,7 +484,7 @@ public class FamilyParentActivity extends Activity {
     private String windowText() {
         LocalTime s = store.windowStart(), e = store.windowEnd();
         if (s.equals(e)) return "off";
-        String t = s.format(CLOCK) + " to " + e.format(CLOCK);
+        String t = s.format(CLOCK) + " to " + e.format(CLOCK) + weekendText(store.windowWeekendStart(), store.windowWeekendEnd());
         if (!store.windowOn()) return t + " (off)";
         java.time.LocalDate skip = store.windowSkip();
         if (skip != null && !skip.isBefore(java.time.LocalDate.now(store.zone()))) {

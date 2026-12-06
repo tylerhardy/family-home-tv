@@ -351,5 +351,43 @@ class SilentLauncher(unittest.TestCase):
         self.assertFalse(server.silent_due(None, None, now, False))                       # no remote
 
 
+
+class WeekendHours(unittest.TestCase):
+    def at(self, iso):
+        return server.dt.datetime.fromisoformat(iso)
+
+    def test_weekend_bedtime_follows_the_night_it_starts(self):
+        we = {"start": "22:00", "end": "08:00"}
+        bed = lambda iso: server.in_window("20:30", "07:00", True, None, self.at(iso), we, server.WEEKEND_NIGHTS)
+        self.assertFalse(bed("2026-12-04T21:00"))   # Friday, later bedtime
+        self.assertTrue(bed("2026-12-04T22:30"))
+        self.assertTrue(bed("2026-12-05T07:30"))    # Saturday morning
+        self.assertTrue(bed("2026-12-06T21:00"))    # Sunday is a school night
+        self.assertFalse(bed("2026-12-07T07:30"))   # Monday morning
+
+    def test_weekend_free_time_and_none(self):
+        free = lambda iso, we: server.in_window("06:00", "08:00", True, None, self.at(iso), we, server.WEEKEND_DAYS)
+        self.assertTrue(free("2026-12-05T09:00", {"start": "08:00", "end": "11:00"}))
+        self.assertFalse(free("2026-12-05T07:00", {"start": "08:00", "end": "11:00"}))
+        self.assertFalse(free("2026-12-05T07:00", {"start": "00:00", "end": "00:00"}))
+        self.assertTrue(free("2026-12-07T07:00", {"start": "00:00", "end": "00:00"}))
+        self.assertTrue(free("2026-12-05T07:00", None))
+
+    def test_validate(self):
+        ok = server.validate({"window_weekend": {"start": "08:00", "end": "11:00"}, "bed_weekend": None})
+        self.assertEqual(ok["window_weekend"], {"start": "08:00", "end": "11:00"})
+        self.assertIsNone(ok["bed_weekend"])
+        with self.assertRaises(ValueError):
+            server.validate({"bed_weekend": {"start": "8pm", "end": "07:00"}})
+
+    def test_extra_minutes(self):
+        x = {"day": "2026-12-05", "minutes": {"com.example.video": 15}}
+        self.assertEqual(server.validate({"limit_extra": x})["limit_extra"], x)
+        for bad in ({"day": "today", "minutes": {}}, {"day": "2026-12-05", "minutes": {"com.example.video": 0}},
+                    {"day": "2026-12-05"}):
+            with self.assertRaises(ValueError):
+                server.validate({"limit_extra": bad})
+
+
 if __name__ == "__main__":
     unittest.main()

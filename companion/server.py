@@ -96,7 +96,11 @@ DEFAULTS = {
     "bed_start": "00:00",         # start equal to end: no bedtime set
     "bed_end": "00:00",
     "bed_skip": None,             # YYYY-MM-DD, the night (by its start date) bedtime is skipped
+    "window_weekend": None,       # {"start", "end"}: Saturday and Sunday's free time; null for the same every day
+    "bed_weekend": None,          # {"start", "end"}: Friday and Saturday nights' bedtime; null for the same
+    "limit_extra": None,          # {"day": YYYY-MM-DD, "minutes": {package: n}}: extra minutes on that day's limits
 }
+WEEKEND_DAYS, WEEKEND_NIGHTS = (5, 6), (4, 5)   # date.weekday(): free time Sat and Sun, bedtime Fri and Sat nights
 COMMANDS = ("home", "off", "on", "volume", "mute", "unmute", "input", "menu", "sources")
 # Remote keys the TV's remote service drops (its key map lacks them) or never sends: the launcher opens their
 # panel instead, as a command.
@@ -278,16 +282,25 @@ def screen_minutes(events, now_s, last_seen=None):
     return days
 
 
-def in_window(start, end, on, skip, now_local):
-    """The launcher's daily-window rule, every day: end exclusive, past midnight when end < start, one occurrence
-    skipped by the date it starts on."""
-    if not on or start == end:
+def in_window(start, end, on, skip, now_local, alt=None, alt_days=()):
+    """The launcher's daily-window rule: end exclusive, past midnight when end < start, one occurrence skipped by the
+    date it starts on. alt ({"start", "end"}) gives other hours to occurrences starting on alt_days (weekday numbers);
+    equal hours mean none then."""
+    if not on:
         return False
     t, d = now_local.strftime("%H:%M"), now_local.date()
-    if start < end:
-        occ = d if start <= t < end else None
-    else:
-        occ = d if t >= start else (d - dt.timedelta(days=1) if t < end else None)
+
+    def hours(day):
+        return (alt["start"], alt["end"]) if alt and day.weekday() in alt_days else (start, end)
+
+    occ = None
+    a, b = hours(d)
+    if a != b and (a <= t < b if a < b else t >= a):
+        occ = d
+    y = d - dt.timedelta(days=1)
+    a, b = hours(y)
+    if occ is None and a != b and a > b and t < b:
+        occ = y
     return occ is not None and occ.isoformat() != skip
 
 
@@ -592,6 +605,26 @@ def validate(s):
         except (TypeError, ValueError):
             raise ValueError("bed_skip must be YYYY-MM-DD or null")
     out["bed_skip"] = bskip
+    for k in ("window_weekend", "bed_weekend"):
+        h = s.get(k)
+        if h is not None:
+            if not isinstance(h, dict) or not all(isinstance(h.get(x), str) and HHMM.match(h[x]) for x in ("start", "end")):
+                raise ValueError(f"{k} must be {{\"start\": HH:MM, \"end\": HH:MM}} or null")
+            h = {"start": h["start"], "end": h["end"]}
+        out[k] = h
+    x = s.get("limit_extra")
+    if x is not None:
+        if not isinstance(x, dict) or not isinstance(x.get("minutes"), dict) or len(x["minutes"]) > 500:
+            raise ValueError("limit_extra must be {\"day\": YYYY-MM-DD, \"minutes\": {package: n}} or null")
+        try:
+            dt.date.fromisoformat(x.get("day"))
+        except (TypeError, ValueError):
+            raise ValueError("limit_extra.day must be YYYY-MM-DD")
+        for pkg, m in x["minutes"].items():
+            if not PKG.match(pkg) or not isinstance(m, int) or isinstance(m, bool) or not 1 <= m <= 720:
+                raise ValueError(f"limit_extra.minutes[{pkg!r}] must be 1 to 720")
+        x = {"day": x["day"], "minutes": dict(x["minutes"])}
+    out["limit_extra"] = x
     return out
 
 
@@ -781,9 +814,10 @@ class Handler(BaseHTTPRequestHandler):
             "volume": st.get("volume") if online else None,
             "locked": bool(s.get("locked")),
             "bedtime": in_window(s.get("bed_start", "00:00"), s.get("bed_end", "00:00"), s.get("bed_on", True),
-                                 s.get("bed_skip"), now_local),
+                                 s.get("bed_skip"), now_local, s.get("bed_weekend"), WEEKEND_NIGHTS),
             "free_time": bonus_on or in_window(s.get("window_start", "00:00"), s.get("window_end", "00:00"),
-                                               s.get("window_on", True), s.get("window_skip"), now_local),
+                                               s.get("window_on", True), s.get("window_skip"), now_local,
+                                               s.get("window_weekend"), WEEKEND_DAYS),
             "free_time_until": bonus if bonus_on else None,
             "screen_time_today": round(sum(m for l, m in today.items() if l not in IDLE)),
             "asking": (ask or {}).get("label") if ask and ask.get("asked") else None,

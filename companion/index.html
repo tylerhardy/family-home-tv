@@ -54,6 +54,8 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
 .times { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.extra { display: inline-flex; gap: 6px; margin-top: 6px; }
+.extra button { padding: 4px 10px; min-height: 32px; }
 #toast { position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 3; max-width: calc(100% - 32px); }
 .warn { color: var(--warn); }
 #ask { border-color: var(--accent); border-width: 2px; }
@@ -218,6 +220,10 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
     <div class="row" id="skip-row"><span id="skip-text"></span><button id="skip"></button></div>
     <div class="times"><label for="window_start">From</label><input type="time" id="window_start" step="900">
       <label for="window_end">to</label><input type="time" id="window_end" step="900"></div>
+    <div class="row"><span>Other hours on Saturday and Sunday</span>
+      <button class="switch" id="we-free" role="switch" aria-checked="false" aria-label="Weekend free time hours"></button></div>
+    <div class="times" id="we-free-times"><label for="window_we_start">From</label><input type="time" id="window_we_start" step="900">
+      <label for="window_we_end">to</label><input type="time" id="window_we_end" step="900"></div>
   </section>
 
   <section data-tab="rules" aria-labelledby="h-apps">
@@ -233,12 +239,16 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
     <div class="row" id="bed-skip-row"><span id="bed-skip-text"></span><button id="bed-skip"></button></div>
     <div class="times"><label for="bed_start">From</label><input type="time" id="bed_start" step="900">
       <label for="bed_end">to</label><input type="time" id="bed_end" step="900"></div>
-    <div class="sub" id="bed-note">Every night, everything asks for the PIN, as with Lock the TV. The TV warns before it starts.</div>
+    <div class="row"><span>Other hours on Friday and Saturday nights</span>
+      <button class="switch" id="we-bed" role="switch" aria-checked="false" aria-label="Weekend bedtime hours"></button></div>
+    <div class="times" id="we-bed-times"><label for="bed_we_start">From</label><input type="time" id="bed_we_start" step="900">
+      <label for="bed_we_end">to</label><input type="time" id="bed_we_end" step="900"></div>
+    <div class="sub" id="bed-note">At bedtime everything asks for the PIN, as with Lock the TV. The TV warns before it starts.</div>
   </section>
 
   <section data-tab="rules" aria-labelledby="h-limits">
     <h2 id="h-limits">Daily limits</h2>
-    <div class="sub">Minutes a day for each app. When they are used up, the app asks for the PIN, even an Open app. The day starts at midnight.</div>
+    <div class="sub">Minutes a day for each app. When they are used up, the app asks for the PIN, even an Open app. The day starts at midnight. +15 and +30 give more for today only.</div>
     <div id="limits"></div>
   </section>
 
@@ -322,18 +332,26 @@ function applyTabVisibility() {
 }
 for (const b of document.querySelectorAll("nav button")) b.onclick = () => showTab(b.dataset.tab);
 
-// The free time under way or next (every day), as the TV works it out -----------------------------------------
-function nextStart(s) { return nextStartOf(s.window_start, s.window_end); }
-function nextStartOf(start, stop) {
-  const now = new Date(), [eh, em] = stop.split(":").map(Number), [sh, sm] = start.split(":").map(Number);
-  const end = new Date(now); end.setHours(eh, em, 0, 0);
-  if (eh * 60 + em <= sh * 60 + sm) {
-    const y = new Date(now); y.setDate(y.getDate() - 1); const yEnd = new Date(now); yEnd.setHours(eh, em, 0, 0);
-    if (now < yEnd) return localDate(y);
-    return localDate(now);
+// The occurrence under way or next, as the TV works it out: weekend hours by the day it starts --------------------
+const WEEKEND_DAYS = [6, 0], WEEKEND_NIGHTS = [5, 6];   // Date.getDay(): free time Sat, Sun; bedtime Fri, Sat nights
+function nextStart(s) { return nextStartOf(s.window_start, s.window_end, s.window_weekend, WEEKEND_DAYS); }
+function nextBed(s) { return nextStartOf(s.bed_start, s.bed_end, s.bed_weekend, WEEKEND_NIGHTS); }
+function nextStartOf(start, stop, alt, altDays) {
+  const now = new Date(), mins = t => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+  for (let i = -1; i <= 7; i++) {
+    const d = new Date(now); d.setDate(d.getDate() + i);
+    const [a, b] = alt && altDays && altDays.includes(d.getDay()) ? [alt.start, alt.end] : [start, stop];
+    if (a === b) continue;
+    const close = new Date(d); close.setHours(0, mins(b), 0, 0);
+    if (mins(b) <= mins(a)) close.setDate(close.getDate() + 1);
+    if (close > now) return localDate(d);
   }
-  if (now < end) return localDate(now);
-  const t = new Date(now); t.setDate(t.getDate() + 1); return localDate(t);
+  return localDate(now);
+}
+function weekendText(h, days) { return !h ? "" : h.start === h.end ? `, none on ${days}` : `; ${days} ${fmt12(h.start)} to ${fmt12(h.end)}`; }
+function renderWeekend(sw, box, startId, endId, h) {
+  $(sw).setAttribute("aria-checked", !!h); $(box).hidden = !h;
+  if (h) { $(startId).value = h.start; $(endId).value = h.end; }
 }
 
 // Render -------------------------------------------------------------------------------------------------------
@@ -405,15 +423,27 @@ function renderLimits(s, tv) {
   if (s.limits == null || !list.length) {
     box.innerHTML = '<div class="sub">Appears once the TV runs a launcher with daily limits and has connected.</div>'; return;
   }
-  const used = (doc.status && doc.status.used) || {};
+  const used = (doc.status && doc.status.used) || {}, today = localDate(new Date());
+  const extra = s.limit_extra && s.limit_extra.day === today ? s.limit_extra.minutes : {};
   for (const a of list) {
-    const cur = s.limits[a.pkg] || 0;
+    const cur = s.limits[a.pkg] || 0, more = extra[a.pkg] || 0, total = cur + more;
     const row = document.createElement("div"); row.className = "row";
     const name = document.createElement("label"); name.htmlFor = "limit-" + a.pkg; name.textContent = a.label;
     if (cur) {
-      const u = used[a.pkg] || 0, sub = document.createElement("span"); sub.className = u >= cur ? "locked" : "sub";
-      sub.textContent = u >= cur ? "Used up today" : hm(u) + " of " + hm(cur) + " today";
+      const u = used[a.pkg] || 0, sub = document.createElement("span"); sub.className = u >= total ? "locked" : "sub";
+      sub.textContent = (u >= total ? "Used up today" : hm(u) + " of " + hm(total) + " today") + (more ? ` (${hm(more)} extra)` : "");
       name.append(document.createElement("br"), sub);
+      // Extra minutes for today only: the limit itself stays, and the TV opens the app again if it was covered.
+      const give = document.createElement("span"); give.className = "extra";
+      for (const m of [15, 30]) {
+        const btn = document.createElement("button"); btn.textContent = "+" + m; btn.setAttribute("aria-label", `${m} more minutes of ${a.label} today`);
+        btn.onclick = () => change(x => {
+          if (!x.limit_extra || x.limit_extra.day !== today) x.limit_extra = {day: today, minutes: {}};
+          x.limit_extra.minutes[a.pkg] = (x.limit_extra.minutes[a.pkg] || 0) + m;
+        }, `${a.label}: ${m} more minutes today`);
+        give.append(btn);
+      }
+      name.append(document.createElement("br"), give);
     }
     const sel = document.createElement("select"); sel.id = "limit-" + a.pkg; sel.style.width = "8.5em";
     sel.append(new Option("No limit", "0"));
@@ -429,14 +459,16 @@ function renderLimits(s, tv) {
 function renderBedtime(s) {
   const ready = s.limits != null, set = s.bed_start !== s.bed_end;
   $("bed_on").setAttribute("aria-checked", !!s.bed_on);
-  $("bed-sub").textContent = !set ? "no hours set" : `${fmt12(s.bed_start)} to ${fmt12(s.bed_end)}, every night`;
+  $("bed-sub").textContent = !set ? "no hours set" : `${fmt12(s.bed_start)} to ${fmt12(s.bed_end)}, ` +
+    (s.bed_weekend ? "school nights" + weekendText(s.bed_weekend, "Fri and Sat nights") : "every night");
+  renderWeekend("we-bed", "we-bed-times", "bed_we_start", "bed_we_end", s.bed_weekend);
   $("bed_start").value = s.bed_start; $("bed_end").value = s.bed_end;
   const today = localDate(new Date()), skipping = s.bed_skip && s.bed_skip >= today;
   $("bed-skip-row").hidden = !s.bed_on || !set;
-  $("bed-skip-text").textContent = skipping ? `Skipping ${day(s.bed_skip)}` : `Next: ${day(nextStartOf(s.bed_start, s.bed_end))}`;
+  $("bed-skip-text").textContent = skipping ? `Skipping ${day(s.bed_skip)}` : `Next: ${day(nextBed(s))}`;
   $("bed-skip").textContent = skipping ? "Undo" : "Skip it";
-  for (const id of ["bed_on", "bed_start", "bed_end", "bed-skip"]) $(id).disabled = !ready;
-  $("bed-note").textContent = ready ? "Every night, everything asks for the PIN, as with Lock the TV. The TV warns before it starts."
+  for (const id of ["bed_on", "bed_start", "bed_end", "bed-skip", "we-bed", "bed_we_start", "bed_we_end"]) $(id).disabled = !ready;
+  $("bed-note").textContent = ready ? "At bedtime everything asks for the PIN, as with Lock the TV. The TV warns before it starts."
     : "Appears once the TV runs a launcher with bedtime and has connected.";
 }
 
@@ -444,7 +476,9 @@ function render() {
   const s = doc.settings, tv = doc.tv;
   renderStatus(); renderSnap(); renderRemote();
   $("window_on").setAttribute("aria-checked", s.window_on);
-  $("free-sub").textContent = s.window_start === s.window_end ? "no hours set" : `${fmt12(s.window_start)} to ${fmt12(s.window_end)}, every day`;
+  $("free-sub").textContent = s.window_start === s.window_end ? "no hours set" : `${fmt12(s.window_start)} to ${fmt12(s.window_end)}, ` +
+    (s.window_weekend ? "weekdays" + weekendText(s.window_weekend, "Sat and Sun") : "every day");
+  renderWeekend("we-free", "we-free-times", "window_we_start", "window_we_end", s.window_weekend);
   $("window_start").value = s.window_start; $("window_end").value = s.window_end;
   const today = localDate(new Date()), skipping = s.window_skip && s.window_skip >= today;
   $("skip-row").hidden = !s.window_on;
@@ -726,10 +760,19 @@ $("bed_on").onclick = () => change(s => s.bed_on = !s.bed_on, doc.settings.bed_o
 $("bed-skip").onclick = () => {
   const today = localDate(new Date()), s = doc.settings;
   if (s.bed_skip && s.bed_skip >= today) change(x => x.bed_skip = null, "Skip undone");
-  else { const d = nextStartOf(s.bed_start, s.bed_end); change(x => x.bed_skip = d, "No bedtime " + day(d)); }
+  else { const d = nextBed(s); change(x => x.bed_skip = d, "No bedtime " + day(d)); }
 };
 for (const id of ["bed_start", "bed_end"]) $(id).onchange = e => change(s => s[id] = e.target.value, "Bedtime saved");
 for (const id of ["window_start", "window_end"]) $(id).onchange = e => change(s => s[id] = e.target.value, "Hours saved");
+// Weekend hours start as a copy of the everyday ones; switching off goes back to the same hours every day.
+$("we-free").onclick = () => change(s => s.window_weekend = s.window_weekend ? null : {start: s.window_start, end: s.window_end},
+  doc.settings.window_weekend ? "Same hours every day" : "Weekend hours on");
+$("we-bed").onclick = () => change(s => s.bed_weekend = s.bed_weekend ? null : {start: s.bed_start, end: s.bed_end},
+  doc.settings.bed_weekend ? "Same bedtime every night" : "Weekend bedtime on");
+for (const [id, key, part] of [["window_we_start", "window_weekend", "start"], ["window_we_end", "window_weekend", "end"],
+                               ["bed_we_start", "bed_weekend", "start"], ["bed_we_end", "bed_weekend", "end"]]) {
+  $(id).onchange = e => change(s => s[key] = {...s[key], [part]: e.target.value}, "Weekend hours saved");
+}
 $("look").onchange = e => change(s => s.look = e.target.value, "Theme: " + label(e.target.value));
 $("relock_minutes").onchange = e => change(s => s.relock_minutes = Number(e.target.value), "Relock: " + e.target.value + " min");
 

@@ -27,7 +27,9 @@ final class FamilyStore {
     static final String FREE_APPS = "free_apps", OPEN_APPS = "open_apps", WINDOW_START = "window_start", WINDOW_END = "window_end",
             WINDOW_DAYS = "window_days", WINDOW_ON = "window_on", WINDOW_SKIP = "window_skip", WARNINGS = "window_warnings", RELOCK = "relock_standby_minutes",
             LOCKED_INPUTS = "locked_inputs", INPUTS = "inputs", LIMITS = "daily_limits", USAGE = "usage",
-            USAGE_DAY = "usage_day", BED_START = "bed_start", BED_END = "bed_end", BED_ON = "bed_on", BED_SKIP = "bed_skip";
+            USAGE_DAY = "usage_day", BED_START = "bed_start", BED_END = "bed_end", BED_ON = "bed_on", BED_SKIP = "bed_skip",
+            WINDOW_WE_START = "window_we_start", WINDOW_WE_END = "window_we_end", BED_WE_START = "bed_we_start", BED_WE_END = "bed_we_end",
+            EXTRA = "limit_extra", EXTRA_DAY = "limit_extra_day";
 
     private final Context ctx;
     private final SharedPreferences prefs;
@@ -84,7 +86,63 @@ final class FamilyStore {
         long bonus = bonusUntil();
         return new FamilyPolicy(alwaysOpen(), openApps(), freeApps(), window(),
                 bonus > System.currentTimeMillis() ? java.time.Instant.ofEpochMilli(bonus) : null, lockedNow(),
-                bedtime(), limits(), usedToday());
+                bedtime(), effectiveLimits(), usedToday());
+    }
+
+    /** Today's limits with any extra minutes a parent gave for today added on. */
+    Map<String, Integer> effectiveLimits() {
+        Map<String, Integer> out = limits(), extra = extraToday();
+        for (Map.Entry<String, Integer> e : extra.entrySet()) {
+            Integer base = out.get(e.getKey());
+            if (base != null) out.put(e.getKey(), base + e.getValue());
+        }
+        return out;
+    }
+
+    /** The day the extra minutes are for, or null for none. */
+    java.time.LocalDate extraDay() {
+        String d = prefs.getString(EXTRA_DAY, null);
+        try {
+            return d == null ? null : java.time.LocalDate.parse(d);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Extra minutes on top of today's limits, by package; empty once the day they were given for has passed. */
+    Map<String, Integer> extraToday() {
+        Map<String, Integer> out = new LinkedHashMap<>();
+        if (!today().equals(extraDay())) return out;
+        for (Map.Entry<String, String> e : pairs(prefs.getString(EXTRA, "")).entrySet()) {
+            try {
+                int m = Integer.parseInt(e.getValue());
+                if (m > 0) out.put(e.getKey(), m);
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return out;
+    }
+
+    /** All the extra minutes as stored, with their day, for the page. */
+    Map<String, Integer> extraStored() {
+        Map<String, Integer> out = new LinkedHashMap<>();
+        for (Map.Entry<String, String> e : pairs(prefs.getString(EXTRA, "")).entrySet()) {
+            try {
+                out.put(e.getKey(), Integer.parseInt(e.getValue()));
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return out;
+    }
+
+    void setExtra(java.time.LocalDate day, Map<String, Integer> minutes) {
+        StringBuilder b = new StringBuilder();
+        for (Map.Entry<String, Integer> e : minutes.entrySet()) {
+            if (e.getValue() > 0) b.append(b.length() == 0 ? "" : ",").append(e.getKey()).append('=').append(e.getValue());
+        }
+        if (day == null || b.length() == 0) prefs.edit().remove(EXTRA).remove(EXTRA_DAY).apply();
+        else prefs.edit().putString(EXTRA, b.toString()).putString(EXTRA_DAY, day.toString()).apply();
+        FamilyCompanion.localChange(ctx);
     }
 
     // Daily limits --------------------------------------------------------------------------------------------
@@ -188,9 +246,48 @@ final class FamilyStore {
         FamilyCompanion.localChange(ctx);
     }
 
-    /** Every night: bedtime has no days of its own. */
+    /** Every night, with other hours on Friday and Saturday nights if the parent set them. */
     FamilyPolicy.Window bedtime() {
-        return new FamilyPolicy.Window(bedStart(), bedEnd(), zone(), EnumSet.allOf(DayOfWeek.class), bedOn(), bedSkip());
+        return new FamilyPolicy.Window(bedStart(), bedEnd(), zone(), EnumSet.allOf(DayOfWeek.class), bedOn(), bedSkip())
+                .withAlt(optTime(BED_WE_START), optTime(BED_WE_END), FamilyPolicy.WEEKEND_NIGHTS);
+    }
+
+    /** Friday and Saturday nights' bedtime, or null for the same as every night. */
+    LocalTime bedWeekendStart() { return pairOrNull(BED_WE_START, BED_WE_END)[0]; }
+
+    LocalTime bedWeekendEnd() { return pairOrNull(BED_WE_START, BED_WE_END)[1]; }
+
+    void setBedWeekend(LocalTime start, LocalTime end) {
+        putPair(BED_WE_START, BED_WE_END, start, end);
+    }
+
+    /** Saturday and Sunday's free time, or null for the same as other days. */
+    LocalTime windowWeekendStart() { return pairOrNull(WINDOW_WE_START, WINDOW_WE_END)[0]; }
+
+    LocalTime windowWeekendEnd() { return pairOrNull(WINDOW_WE_START, WINDOW_WE_END)[1]; }
+
+    void setWindowWeekend(LocalTime start, LocalTime end) {
+        putPair(WINDOW_WE_START, WINDOW_WE_END, start, end);
+    }
+
+    private LocalTime optTime(String key) {
+        String v = prefs.getString(key, null);
+        try {
+            return v == null ? null : LocalTime.parse(v);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private LocalTime[] pairOrNull(String a, String b) {
+        LocalTime s = optTime(a), e = optTime(b);
+        return s == null || e == null ? new LocalTime[]{null, null} : new LocalTime[]{s, e};
+    }
+
+    private void putPair(String a, String b, LocalTime start, LocalTime end) {
+        if (start == null || end == null) prefs.edit().remove(a).remove(b).apply();
+        else prefs.edit().putString(a, start.toString()).putString(b, end.toString()).apply();
+        FamilyCompanion.localChange(ctx);
     }
 
     // Free time now and Lock now ------------------------------------------------------------------------------
@@ -321,7 +418,8 @@ final class FamilyStore {
     }
 
     FamilyPolicy.Window window() {
-        return new FamilyPolicy.Window(windowStart(), windowEnd(), zone(), windowDays(), windowOn(), windowSkip());
+        return new FamilyPolicy.Window(windowStart(), windowEnd(), zone(), windowDays(), windowOn(), windowSkip())
+                .withAlt(optTime(WINDOW_WE_START), optTime(WINDOW_WE_END), FamilyPolicy.WEEKEND_DAYS);
     }
 
     /** Minutes before the window's end at which a warning shows, largest first. */

@@ -11,7 +11,7 @@ here is in the **Parent** tile on the TV, behind the PIN, and on the parent page
    - **Free**: opens without the PIN during free time, and asks outside it.
    - **Open**: never asks. Good for learning apps and music.
 3. Set the **free time** hours: **Start earlier** and **Start later**, **End earlier** and **End later** move them.
-   Free time is the same every day.
+   Free time is the same every day unless you give **Saturday and Sunday** their own hours.
 4. Optionally, set a **Bedtime** and **Daily limits** (below).
 5. Open **Input tiles** if you have a console, a PC or a game-streaming box on an HDMI input. Give each tile its
    input, and choose whether it needs the PIN. A tile set to nothing doesn't show on Home.
@@ -23,10 +23,12 @@ here is in the **Parent** tile on the TV, behind the PIN, and on the parent page
 - **Skip the next free time** cancels one day's, without changing the hours.
 - **Lock TV now** puts everything behind the PIN, Open apps and the inputs too, until you unlock it.
 - **Bedtime** does the same every night, from the hours you set until morning, with warnings before it starts. Any
-  PIN unlock from before bedtime ends when it starts. **Skip the next bedtime** lets one night run late.
+  PIN unlock from before bedtime ends when it starts. **Skip the next bedtime** lets one night run late, and
+  **Friday and Saturday nights** can have later hours of their own.
 - **Daily limits** give an app a number of minutes a day, counted while it is on screen. The TV warns before they
   run out; after that, the app asks for the PIN until midnight, even an Open app. Typing the PIN lets it run on
-  for that visit.
+  for that visit. An app with a limit shows what is left on its Home tile, and **+15** and **+30** on the page give
+  more for today only, which opens the app again if it was covered.
 - **Ask a parent**: on the PIN screen, a child can press it instead of guessing. The request appears on the parent
   page, and you allow it from your phone. With alerts set up (ntfy or Discord, see `companion/README.md`), your
   phone buzzes too, and again if someone types the wrong PIN too often. On Sunday evenings the same channel gets

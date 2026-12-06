@@ -64,4 +64,5 @@
     <string name="family_guard_name" translatable="false">Family gatekeeper</string>
     <string name="family_guard_description" translatable="false">Asks for the parent PIN when a locked app opens, from Home, a remote button, voice or Recents. Reads which app is in front, never what is on screen.</string>
     <item type="id" name="family_badge" />
+    <item type="id" name="family_time" />
 </resources>

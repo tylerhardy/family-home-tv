@@ -22,7 +22,17 @@ import java.util.Set;
  */
 final class FamilyPolicy {
 
-    /** Daily window in a fixed zone, end exclusive. A window whose end is before its start runs past midnight. */
+    /** Weekend free time runs on these days; weekend bedtime on the nights before them. */
+    static final Set<DayOfWeek> WEEKEND_DAYS = Collections.unmodifiableSet(
+            java.util.EnumSet.of(DayOfWeek.SATURDAY, DayOfWeek.SUNDAY));
+    static final Set<DayOfWeek> WEEKEND_NIGHTS = Collections.unmodifiableSet(
+            java.util.EnumSet.of(DayOfWeek.FRIDAY, DayOfWeek.SATURDAY));
+
+    /**
+     * Daily window in a fixed zone, end exclusive. A window whose end is before its start runs past midnight. It can
+     * have other hours on some days (weekends), chosen by the day an occurrence starts on; equal hours on those
+     * days mean none then.
+     */
     static final class Window {
         final LocalTime start, end;
         final ZoneId zone;
@@ -31,18 +41,59 @@ final class FamilyPolicy {
         final boolean enabled;
         /** One occurrence skipped, named by the date it starts on; null for none. */
         final LocalDate skip;
+        /** Other hours on altDays; null for the same hours every day. */
+        final LocalTime altStart, altEnd;
+        final Set<DayOfWeek> altDays;
 
         Window(LocalTime start, LocalTime end, ZoneId zone, Set<DayOfWeek> days) {
             this(start, end, zone, days, true, null);
         }
 
         Window(LocalTime start, LocalTime end, ZoneId zone, Set<DayOfWeek> days, boolean enabled, LocalDate skip) {
+            this(start, end, zone, days, enabled, skip, null, null, Collections.emptySet());
+        }
+
+        Window(LocalTime start, LocalTime end, ZoneId zone, Set<DayOfWeek> days, boolean enabled, LocalDate skip,
+               LocalTime altStart, LocalTime altEnd, Set<DayOfWeek> altDays) {
             this.start = start;
             this.end = end;
             this.zone = zone;
             this.days = Collections.unmodifiableSet(new HashSet<>(days));
             this.enabled = enabled;
             this.skip = skip;
+            boolean alt = altStart != null && altEnd != null && altDays != null && !altDays.isEmpty();
+            this.altStart = alt ? altStart : null;
+            this.altEnd = alt ? altEnd : null;
+            this.altDays = alt ? Collections.unmodifiableSet(new HashSet<>(altDays)) : Collections.emptySet();
+        }
+
+        /** The same window with other hours on these days; null hours for none. */
+        Window withAlt(LocalTime s, LocalTime e, Set<DayOfWeek> on) {
+            return new Window(start, end, zone, days, enabled, skip, s, e, on);
+        }
+
+        boolean hasAlt() {
+            return altStart != null;
+        }
+
+        /** The hours of the occurrence that starts on this date. */
+        LocalTime startOn(LocalDate d) {
+            return altDays.contains(d.getDayOfWeek()) ? altStart : start;
+        }
+
+        LocalTime endOn(LocalDate d) {
+            return altDays.contains(d.getDayOfWeek()) ? altEnd : end;
+        }
+
+        /** An occurrence starts on this date. */
+        private boolean runsOn(LocalDate d) {
+            return days.contains(d.getDayOfWeek()) && !startOn(d).equals(endOn(d));
+        }
+
+        /** When the occurrence that starts on this date closes. */
+        private LocalDateTime closeOf(LocalDate d) {
+            LocalTime s = startOn(d), e = endOn(d);
+            return s.isBefore(e) ? d.atTime(e) : d.plusDays(1).atTime(e);
         }
 
         /** Whether the instant falls inside the window. Days name the day the window starts on. */
@@ -54,27 +105,23 @@ final class FamilyPolicy {
 
         /** The start date of the occurrence the instant falls in (ignoring the switch and the skip), or null. */
         private LocalDate startDateAt(ZonedDateTime when) {
-            if (start.equals(end)) return null;
-            ZonedDateTime local = when.withZoneSameInstant(zone);
-            LocalTime t = local.toLocalTime();
-            LocalDate d = local.toLocalDate();
-            if (start.isBefore(end)) {
-                return days.contains(d.getDayOfWeek()) && !t.isBefore(start) && t.isBefore(end) ? d : null;
+            LocalDateTime now = when.withZoneSameInstant(zone).toLocalDateTime();
+            LocalDate d = now.toLocalDate();
+            for (LocalDate c : new LocalDate[]{d, d.minusDays(1)}) {
+                if (!runsOn(c)) continue;
+                if (!now.isBefore(c.atTime(startOn(c))) && now.isBefore(closeOf(c))) return c;
             }
-            if (!t.isBefore(start)) return days.contains(d.getDayOfWeek()) ? d : null;
-            return t.isBefore(end) && days.contains(d.minusDays(1).getDayOfWeek()) ? d.minusDays(1) : null;
+            return null;
         }
 
         /** The start date of the occurrence under way or the next one to come, for "skip the next free time". */
         LocalDate nextStartDate(ZonedDateTime when) {
-            if (start.equals(end) || days.isEmpty()) return null;
+            if (days.isEmpty()) return null;
             LocalDateTime now = when.withZoneSameInstant(zone).toLocalDateTime();
             LocalDate today = now.toLocalDate();
             for (int i = -1; i <= 7; i++) {
                 LocalDate d = today.plusDays(i);
-                if (!days.contains(d.getDayOfWeek())) continue;
-                LocalDateTime close = start.isBefore(end) ? d.atTime(end) : d.plusDays(1).atTime(end);
-                if (close.isAfter(now)) return d;
+                if (runsOn(d) && closeOf(d).isAfter(now)) return d;
             }
             return null;
         }
@@ -84,12 +131,12 @@ final class FamilyPolicy {
          * one, or for a skipped or switched-off window. For the warnings before bedtime.
          */
         long minutesUntilStart(ZonedDateTime when) {
-            if (!enabled || start.equals(end) || contains(when)) return -1;
+            if (!enabled || contains(when)) return -1;
             ZonedDateTime local = when.withZoneSameInstant(zone);
             for (int i = 0; i <= 1; i++) {
                 LocalDate d = local.toLocalDate().plusDays(i);
-                if (!days.contains(d.getDayOfWeek()) || d.equals(skip)) continue;
-                ZonedDateTime at = d.atTime(start).atZone(zone);
+                if (!runsOn(d) || d.equals(skip)) continue;
+                ZonedDateTime at = d.atTime(startOn(d)).atZone(zone);
                 if (!at.isAfter(local)) continue;
                 long seconds = java.time.Duration.between(local, at).getSeconds();
                 return seconds <= 3600 ? (seconds + 59) / 60 : -1;
@@ -101,8 +148,7 @@ final class FamilyPolicy {
         long minutesLeft(ZonedDateTime when) {
             if (!contains(when)) return -1;
             ZonedDateTime local = when.withZoneSameInstant(zone);
-            ZonedDateTime close = local.with(end);
-            if (!close.isAfter(local)) close = close.plusDays(1);
+            ZonedDateTime close = closeOf(startDateAt(when)).atZone(zone);
             long seconds = java.time.Duration.between(local, close).getSeconds();
             return (seconds + 59) / 60;
         }
@@ -220,5 +266,12 @@ final class FamilyPolicy {
      */
     static boolean reopensAfterPin(String pkg, String own, String tvApp) {
         return pkg != null && !pkg.equals(own) && !pkg.equals(tvApp);
+    }
+
+    /** "25 min left", "1 h 10 min left", or "Time's up". */
+    static String timeLeftText(long secs) {
+        if (secs <= 0) return "Time's up";
+        long m = (secs + 59) / 60;
+        return (m >= 60 ? m / 60 + " h" + (m % 60 > 0 ? " " + m % 60 + " min" : "") : m + " min") + " left";
     }
 }

@@ -388,10 +388,37 @@ final class FamilyCompanion {
         s.put("bed_end", store.bedEnd().toString());
         LocalDate bedSkip = store.bedSkip();
         s.put("bed_skip", bedSkip == null ? JSONObject.NULL : bedSkip.toString());
+        s.put("window_weekend", hours(store.windowWeekendStart(), store.windowWeekendEnd()));
+        s.put("bed_weekend", hours(store.bedWeekendStart(), store.bedWeekendEnd()));
+        java.time.LocalDate xd = store.extraDay();
+        if (xd == null) {
+            s.put("limit_extra", JSONObject.NULL);
+        } else {
+            JSONObject xm = new JSONObject();
+            for (Map.Entry<String, Integer> e : store.extraStored().entrySet()) xm.put(e.getKey(), e.getValue());
+            s.put("limit_extra", new JSONObject().put("day", xd.toString()).put("minutes", xm));
+        }
         return s;
     }
 
     private static final String[] ACCESS = {"pin", "free", "open"};
+
+    /** {"start", "end"} for a pair of hours, or JSON null for none. */
+    private static Object hours(LocalTime start, LocalTime end) throws Exception {
+        return start == null || end == null ? JSONObject.NULL
+                : new JSONObject().put("start", start.toString()).put("end", end.toString());
+    }
+
+    /** The pair in a {"start", "end"} object, or {null, null} for JSON null. */
+    private static LocalTime[] hours(JSONObject s, String key) {
+        JSONObject h = s.optJSONObject(key);
+        if (h == null) return new LocalTime[]{null, null};
+        return new LocalTime[]{LocalTime.parse(h.optString("start")), LocalTime.parse(h.optString("end"))};
+    }
+
+    private static boolean same(LocalTime a, LocalTime b) {
+        return a == null ? b == null : a.equals(b);
+    }
 
     /** Applies the server's document. A field it leaves out keeps the TV's value. */
     static void apply(Context ctx, JSONObject s) throws Exception {
@@ -459,6 +486,35 @@ final class FamilyCompanion {
             if (s.has("bed_skip")) {
                 LocalDate bk = s.isNull("bed_skip") ? null : LocalDate.parse(s.getString("bed_skip"));
                 if (bk == null ? store.bedSkip() != null : !bk.equals(store.bedSkip())) store.setBedSkip(bk);
+            }
+            if (s.has("window_weekend")) {
+                LocalTime[] h = hours(s, "window_weekend");
+                if (!same(h[0], store.windowWeekendStart()) || !same(h[1], store.windowWeekendEnd())) {
+                    store.setWindowWeekend(h[0], h[1]);
+                }
+            }
+            if (s.has("bed_weekend")) {
+                LocalTime[] h = hours(s, "bed_weekend");
+                if (!same(h[0], store.bedWeekendStart()) || !same(h[1], store.bedWeekendEnd())) {
+                    store.setBedWeekend(h[0], h[1]);
+                }
+            }
+            if (s.has("limit_extra")) {
+                JSONObject x = s.optJSONObject("limit_extra");
+                java.time.LocalDate day = x == null ? null : LocalDate.parse(x.getString("day"));
+                Map<String, Integer> want = new java.util.LinkedHashMap<>();
+                JSONObject xm = x == null ? null : x.optJSONObject("minutes");
+                if (xm != null) {
+                    for (Iterator<String> it = xm.keys(); it.hasNext(); ) {
+                        String pkg = it.next();
+                        int m = xm.optInt(pkg, 0);
+                        if (m > 0) want.put(pkg, m);
+                    }
+                }
+                if (want.isEmpty()) day = null;
+                boolean same = day == null ? store.extraDay() == null
+                        : day.equals(store.extraDay()) && want.equals(store.extraStored());
+                if (!same) store.setExtra(day, want);
             }
             String look = s.isNull("look") ? null : s.optString("look", null);
             if (look != null && !look.equals(FamilyLooks.current(ctx)) && FamilyLooks.names(ctx).contains(look)) {
