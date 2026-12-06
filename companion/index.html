@@ -80,6 +80,9 @@ details.more > summary { cursor: pointer; padding: 10px 0; color: var(--mut); }
 .app-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; align-items: baseline; }
 .app-row .bar { grid-column: 1 / -1; }
 .week-row { padding: 6px 0; }
+button.week-row { width: 100%; min-height: 0; background: none; border: 0; border-radius: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.week-row .chev { display: inline-block; width: 1.1em; color: var(--mut); }
+.week-apps { margin: 0 0 8px 1.1em; padding-left: 10px; border-left: 2px solid var(--line); font-size: 14px; }
 .log-day { font-weight: 600; margin-top: 4px; }
 .log-line { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; font-size: 14px; padding: 4px 0; border-top: 1px solid var(--line); }
 .log-line time { color: var(--mut); }
@@ -755,6 +758,20 @@ function logText(e) {
     default: return e.k;
   }
 }
+const openDays = new Set();   // the Last 7 days rows opened to their apps
+// One row per app with its minutes and a bar scaled to the first (largest); under half a minute is left out.
+function appRows(box, rows) {
+  const top = rows.length ? rows[0][1] : 1;
+  for (const [l, m] of rows) {
+    if (m < 0.5) continue;
+    const r = document.createElement("div"); r.className = "app-row";
+    const a = document.createElement("span"); a.textContent = l;
+    const b = document.createElement("span"); b.className = "sub"; b.textContent = mins(m);
+    const bar = document.createElement("div"); bar.className = "bar"; bar.style.width = Math.max(1, 100 * m / top) + "%";
+    r.append(a, b, bar); box.append(r);
+  }
+}
+
 function renderActivity() {
   if (!activity) return;
   const ev = activity.events;
@@ -778,15 +795,7 @@ function renderActivity() {
   $("today-own").textContent = `of which ${mins(own)} on Home or the PIN screen`;
   const box = $("today-apps"); box.replaceChildren();
   if (!rows.length) box.innerHTML = '<div class="sub">Nothing yet today.</div>';
-  const top = rows.length ? rows[0][1] : 1;
-  for (const [l, m] of rows) {
-    if (m < 0.5) continue;
-    const r = document.createElement("div"); r.className = "app-row";
-    const a = document.createElement("span"); a.textContent = l;
-    const b = document.createElement("span"); b.className = "sub"; b.textContent = mins(m);
-    const bar = document.createElement("div"); bar.className = "bar"; bar.style.width = Math.max(1, 100 * m / top) + "%";
-    r.append(a, b, bar); box.append(r);
-  }
+  appRows(box, rows);
   const week = $("week"); week.replaceChildren();
   const dayMins = key => Object.entries(days[key] || {}).filter(([l]) => !IDLE.has(l)).reduce((n, r) => n + r[1], 0);
   const keys = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - i); return localDate(d); });
@@ -794,13 +803,22 @@ function renderActivity() {
   for (let i = 0; i < 7; i++) {
     const d = new Date(); d.setDate(d.getDate() - i); const key = localDate(d);
     const m = dayMins(key);
-    const r = document.createElement("div"); r.className = "app-row week-row";
-    const a = document.createElement("span"); a.textContent = i === 0 ? "Today" : i === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "long" });
     // Before the first logged day there is no record at all, which is not the same as no screen time.
     const before = ev.length && key < localDate(new Date(ev[0].t * 1000));
+    const apps = Object.entries(days[key] || {}).filter(([l]) => !IDLE.has(l) && !OWN.has(l) && days[key][l] >= 0.5).sort((x, y) => y[1] - x[1]);
+    // A day with apps opens to its apps on a tap, like Today's list; the open days survive the page's refresh.
+    const r = document.createElement(apps.length ? "button" : "div"); r.className = "app-row week-row";
+    const open = apps.length && openDays.has(key);
+    const a = document.createElement("span");
+    if (apps.length) { const c = document.createElement("span"); c.className = "chev"; c.textContent = open ? "▾" : "▸"; a.append(c); }
+    a.append(i === 0 ? "Today" : i === 1 ? "Yesterday" : d.toLocaleDateString(undefined, { weekday: "long" }));
     const b = document.createElement("strong"); b.textContent = before ? "—" : mins(m);
     const bar = document.createElement("div"); bar.className = "bar"; bar.style.width = Math.max(1, 100 * m / most) + "%"; bar.hidden = before || m < 1;
     r.append(a, b, bar); week.append(r);
+    if (!apps.length) continue;
+    r.setAttribute("aria-expanded", open);
+    r.onclick = () => { openDays.has(key) ? openDays.delete(key) : openDays.add(key); renderActivity(); };
+    if (open) { const list = document.createElement("div"); list.className = "week-apps"; appRows(list, apps); week.append(list); }
   }
   const log = $("log"); log.replaceChildren();
   const cut = new Date(); cut.setHours(0, 0, 0, 0); cut.setDate(cut.getDate() - (logDays - 1));
