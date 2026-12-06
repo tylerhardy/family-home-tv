@@ -298,11 +298,19 @@ final class FamilyCompanion {
         try {
             return call(p.getString(URL_KEY, "") + "/tv/ask", "PUT", p.getString(TOKEN, ""),
                     new JSONObject().put("id", id).put("pkg", pkg).put("label", label).put("asked", asked)
-                            .put("reason", reason == null ? JSONObject.NULL : reason)).code;
+                            .put("reason", reason == null ? JSONObject.NULL : reason)
+                            .put("who", who(ctx))).code;
         } catch (Exception e) {
             Log.w(TAG, "ask failed: " + e);
             return -1;
         }
+    }
+
+    /** The name of whoever is watching, or JSON null when nobody picked. */
+    static Object who(Context ctx) {
+        FamilyStore s = new FamilyStore(ctx);
+        String n = s.profileName(s.activeProfile());
+        return n == null ? JSONObject.NULL : n;
     }
 
     /** The PIN screen closed: the page stops offering Allow. Blocking. */
@@ -348,7 +356,7 @@ final class FamilyCompanion {
 
     /** The TV's settings as the server's document. */
     static JSONObject local(Context ctx) throws Exception {
-        FamilyStore store = new FamilyStore(ctx);
+        FamilyStore store = FamilyStore.of(ctx, null);
         JSONObject s = new JSONObject();
         s.put("window_on", store.windowOn());
         LocalDate skip = store.windowSkip();
@@ -356,12 +364,8 @@ final class FamilyCompanion {
         s.put("window_start", store.windowStart().toString());
         s.put("window_end", store.windowEnd().toString());
         s.put("relock_minutes", store.relockMinutes());
-        JSONObject access = new JSONObject();
-        Set<String> always = store.alwaysOpen();
-        for (String pkg : leanbackPackages(ctx)) {
-            if (!always.contains(pkg)) access.put(pkg, ACCESS[store.access(pkg)]);
-        }
-        s.put("access", access);
+        Set<String> apps = leanbackPackages(ctx);
+        rulesOut(store, apps, s);
         String look = FamilyLooks.current(ctx);
         s.put("look", look == null ? JSONObject.NULL : look);
         long bonus = store.bonusUntil();
@@ -381,16 +385,39 @@ final class FamilyCompanion {
                     .put("pin", lockedInputs.contains(t[0])));
         }
         s.put("inputs", tiles);
-        JSONObject limits = new JSONObject();
-        for (Map.Entry<String, Integer> e : store.limits().entrySet()) limits.put(e.getKey(), e.getValue());
-        s.put("limits", limits);
         s.put("bed_on", store.bedOn());
         s.put("bed_dim", store.bedDim());
-        s.put("bed_start", store.bedStart().toString());
-        s.put("bed_end", store.bedEnd().toString());
         LocalDate bedSkip = store.bedSkip();
         s.put("bed_skip", bedSkip == null ? JSONObject.NULL : bedSkip.toString());
         s.put("window_weekend", hours(store.windowWeekendStart(), store.windowWeekendEnd()));
+        JSONArray profiles = new JSONArray();
+        for (Map.Entry<String, String> e : store.profiles().entrySet()) {
+            FamilyStore ps = FamilyStore.of(ctx, e.getKey());
+            JSONObject p = new JSONObject().put("id", e.getKey()).put("name", e.getValue());
+            rulesOut(ps, apps, p);
+            JSONObject pins = new JSONObject();
+            Set<String> locked = ps.lockedInputs();
+            for (String[] t : FamilyTileActivity.INPUT_TILES) pins.put(t[0], locked.contains(t[0]));
+            p.put("pins", pins);
+            profiles.put(p);
+        }
+        s.put("profiles", profiles);
+        return s;
+    }
+
+    /** The rules a child's profile has its own copy of, from one store (a profile's, or the household's). */
+    private static void rulesOut(FamilyStore store, Set<String> apps, JSONObject s) throws Exception {
+        JSONObject access = new JSONObject();
+        Set<String> always = store.alwaysOpen();
+        for (String pkg : apps) {
+            if (!always.contains(pkg)) access.put(pkg, ACCESS[store.access(pkg)]);
+        }
+        s.put("access", access);
+        JSONObject limits = new JSONObject();
+        for (Map.Entry<String, Integer> e : store.limits().entrySet()) limits.put(e.getKey(), e.getValue());
+        s.put("limits", limits);
+        s.put("bed_start", store.bedStart().toString());
+        s.put("bed_end", store.bedEnd().toString());
         s.put("bed_weekend", hours(store.bedWeekendStart(), store.bedWeekendEnd()));
         java.time.LocalDate xd = store.extraDay();
         if (xd == null) {
@@ -400,7 +427,84 @@ final class FamilyCompanion {
             for (Map.Entry<String, Integer> e : store.extraStored().entrySet()) xm.put(e.getKey(), e.getValue());
             s.put("limit_extra", new JSONObject().put("day", xd.toString()).put("minutes", xm));
         }
-        return s;
+    }
+
+    /** Applies those rules to one store. A field left out keeps the store's value. */
+    private static void rulesIn(FamilyStore store, JSONObject s) throws Exception {
+        JSONObject access = s.optJSONObject("access");
+        if (access != null) {
+            Set<String> always = store.alwaysOpen();
+            for (Iterator<String> it = access.keys(); it.hasNext(); ) {
+                String pkg = it.next();
+                int a = indexOf(access.getString(pkg));
+                if (a >= 0 && !always.contains(pkg) && store.access(pkg) != a) store.setAccess(pkg, a);
+            }
+        }
+        JSONObject limits = s.optJSONObject("limits");
+        if (limits != null) {
+            Map<String, Integer> want = new java.util.LinkedHashMap<>();
+            for (Iterator<String> it = limits.keys(); it.hasNext(); ) {
+                String pkg = it.next();
+                int m = limits.optInt(pkg, 0);
+                if (m > 0) want.put(pkg, m);
+            }
+            if (!want.equals(store.limits())) store.setLimits(want);
+        }
+        if (s.has("bed_start") && s.has("bed_end")) {
+            LocalTime bs = LocalTime.parse(s.getString("bed_start")), be = LocalTime.parse(s.getString("bed_end"));
+            if (!bs.equals(store.bedStart()) || !be.equals(store.bedEnd())) store.setBedtime(bs, be);
+        }
+        if (s.has("bed_weekend")) {
+            LocalTime[] h = hours(s, "bed_weekend");
+            if (!same(h[0], store.bedWeekendStart()) || !same(h[1], store.bedWeekendEnd())) {
+                store.setBedWeekend(h[0], h[1]);
+            }
+        }
+        if (s.has("limit_extra")) {
+            JSONObject x = s.optJSONObject("limit_extra");
+            java.time.LocalDate day = x == null ? null : LocalDate.parse(x.getString("day"));
+            Map<String, Integer> want = new java.util.LinkedHashMap<>();
+            JSONObject xm = x == null ? null : x.optJSONObject("minutes");
+            if (xm != null) {
+                for (Iterator<String> it = xm.keys(); it.hasNext(); ) {
+                    String pkg = it.next();
+                    int m = xm.optInt(pkg, 0);
+                    if (m > 0) want.put(pkg, m);
+                }
+            }
+            if (want.isEmpty()) day = null;
+            boolean same = day == null ? store.extraDay() == null
+                    : day.equals(store.extraDay()) && want.equals(store.extraStored());
+            if (!same) store.setExtra(day, want);
+        }
+    }
+
+    /** The page's list of children: adds, renames and removes profiles to match, then applies each one's rules. */
+    private static void profilesIn(Context ctx, FamilyStore store, JSONArray list) throws Exception {
+        Map<String, String> have = store.profiles();
+        Set<String> keep = new HashSet<>();
+        for (int i = 0; i < list.length(); i++) {
+            JSONObject p = list.optJSONObject(i);
+            if (p == null) continue;
+            String id = p.optString("id"), name = p.optString("name");
+            if (!have.containsKey(id)) {
+                if (store.addProfile(id, name) == null) continue;
+            } else {
+                store.renameProfile(id, name);
+            }
+            keep.add(id);
+            FamilyStore ps = FamilyStore.of(ctx, id);
+            rulesIn(ps, p);
+            JSONObject pins = p.optJSONObject("pins");
+            if (pins != null) {
+                for (String[] t : FamilyTileActivity.INPUT_TILES) {
+                    if (!pins.has(t[0])) continue;
+                    boolean pin = pins.optBoolean(t[0], false);
+                    if (pin != ps.lockedInputs().contains(t[0])) ps.setInputLocked(t[0], pin);
+                }
+            }
+        }
+        for (String id : have.keySet()) if (!keep.contains(id)) store.removeProfile(id);
     }
 
     private static final String[] ACCESS = {"pin", "free", "open"};
@@ -424,7 +528,7 @@ final class FamilyCompanion {
 
     /** Applies the server's document. A field it leaves out keeps the TV's value. */
     static void apply(Context ctx, JSONObject s) throws Exception {
-        FamilyStore store = new FamilyStore(ctx);
+        FamilyStore store = FamilyStore.of(ctx, null);
         applying = true;
         try {
             if (s.has("window_on")) store.setWindowOn(s.getBoolean("window_on"));
@@ -435,15 +539,7 @@ final class FamilyCompanion {
                 store.setWindow(LocalTime.parse(s.getString("window_start")), LocalTime.parse(s.getString("window_end")));
             }
             if (s.has("relock_minutes")) store.setRelockMinutes(s.getInt("relock_minutes"));
-            JSONObject access = s.optJSONObject("access");
-            if (access != null) {
-                Set<String> always = store.alwaysOpen();
-                for (Iterator<String> it = access.keys(); it.hasNext(); ) {
-                    String pkg = it.next();
-                    int a = indexOf(access.getString(pkg));
-                    if (a >= 0 && !always.contains(pkg) && store.access(pkg) != a) store.setAccess(pkg, a);
-                }
-            }
+            rulesIn(store, s);
             if (s.has("bonus_until")) {
                 long bonus = s.isNull("bonus_until") ? 0
                         : java.time.Instant.parse(s.getString("bonus_until")).toEpochMilli();
@@ -470,22 +566,8 @@ final class FamilyCompanion {
                     if (pin != store.lockedInputs().contains(t[0])) store.setInputLocked(t[0], pin);
                 }
             }
-            JSONObject limits = s.optJSONObject("limits");
-            if (limits != null) {
-                Map<String, Integer> want = new java.util.LinkedHashMap<>();
-                for (Iterator<String> it = limits.keys(); it.hasNext(); ) {
-                    String pkg = it.next();
-                    int m = limits.optInt(pkg, 0);
-                    if (m > 0) want.put(pkg, m);
-                }
-                if (!want.equals(store.limits())) store.setLimits(want);
-            }
             if (s.has("bed_on") && s.getBoolean("bed_on") != store.bedOn()) store.setBedOn(s.getBoolean("bed_on"));
             if (s.has("bed_dim") && s.getBoolean("bed_dim") != store.bedDim()) store.setBedDim(s.getBoolean("bed_dim"));
-            if (s.has("bed_start") && s.has("bed_end")) {
-                LocalTime bs = LocalTime.parse(s.getString("bed_start")), be = LocalTime.parse(s.getString("bed_end"));
-                if (!bs.equals(store.bedStart()) || !be.equals(store.bedEnd())) store.setBedtime(bs, be);
-            }
             if (s.has("bed_skip")) {
                 LocalDate bk = s.isNull("bed_skip") ? null : LocalDate.parse(s.getString("bed_skip"));
                 if (bk == null ? store.bedSkip() != null : !bk.equals(store.bedSkip())) store.setBedSkip(bk);
@@ -496,29 +578,8 @@ final class FamilyCompanion {
                     store.setWindowWeekend(h[0], h[1]);
                 }
             }
-            if (s.has("bed_weekend")) {
-                LocalTime[] h = hours(s, "bed_weekend");
-                if (!same(h[0], store.bedWeekendStart()) || !same(h[1], store.bedWeekendEnd())) {
-                    store.setBedWeekend(h[0], h[1]);
-                }
-            }
-            if (s.has("limit_extra")) {
-                JSONObject x = s.optJSONObject("limit_extra");
-                java.time.LocalDate day = x == null ? null : LocalDate.parse(x.getString("day"));
-                Map<String, Integer> want = new java.util.LinkedHashMap<>();
-                JSONObject xm = x == null ? null : x.optJSONObject("minutes");
-                if (xm != null) {
-                    for (Iterator<String> it = xm.keys(); it.hasNext(); ) {
-                        String pkg = it.next();
-                        int m = xm.optInt(pkg, 0);
-                        if (m > 0) want.put(pkg, m);
-                    }
-                }
-                if (want.isEmpty()) day = null;
-                boolean same = day == null ? store.extraDay() == null
-                        : day.equals(store.extraDay()) && want.equals(store.extraStored());
-                if (!same) store.setExtra(day, want);
-            }
+            JSONArray profiles = s.optJSONArray("profiles");
+            if (profiles != null) profilesIn(ctx, store, profiles);
             String look = s.isNull("look") ? null : s.optString("look", null);
             if (look != null && !look.equals(FamilyLooks.current(ctx)) && FamilyLooks.names(ctx).contains(look)) {
                 FamilyLooks.apply(ctx, look);
@@ -536,7 +597,7 @@ final class FamilyCompanion {
     /** What the page needs to list: the apps by name, which never need the PIN, and the built-in themes. */
     private static JSONObject report(Context ctx) throws Exception {
         PackageManager pm = ctx.getPackageManager();
-        Set<String> always = new FamilyStore(ctx).alwaysOpen();
+        Set<String> always = FamilyStore.of(ctx, null).alwaysOpen();
         JSONArray apps = new JSONArray();
         Set<String> seen = new HashSet<>();
         for (ResolveInfo ri : pm.queryIntentActivities(
@@ -548,7 +609,7 @@ final class FamilyCompanion {
         }
         JSONArray inputs = new JSONArray();
         inputs.put(new JSONObject().put("key", "live").put("label", "Live TV (antenna)"));
-        for (String key : new FamilyStore(ctx).inputs().keySet()) {
+        for (String key : FamilyStore.of(ctx, null).inputs().keySet()) {
             inputs.put(new JSONObject().put("key", key).put("label", FamilyTileActivity.label(ctx, key)));
         }
         // The TV's own panels the remote's Menu and Input keys open, where the set has them (TCL); the server

@@ -71,10 +71,20 @@ message to the screen). Its comments have the three setup steps. Tested against 
   else.
 - Behind a login proxy, let `/ha/` through as you do `/tv/`. A change made from Home Assistant shows in the activity
   log as "by Home Assistant".
-- Bedtime and free time in `/ha/state` follow the hours as the server sees them, in its own time zone.
+- Bedtime and free time in `/ha/state` follow the hours as the server sees them, in its own time zone. Bedtime
+  uses the hours of the child watching, if one picked their name, and `watching` names them.
 
 **As a Home Assistant add-on:** add this repository under Settings, Add-ons, Add-on store, Repositories, and
 install "Family Home TV parent page". Its documentation tab has the steps; it makes both tokens for you.
+
+## Children's profiles
+
+The settings document's `profiles` list holds each child's own copy of the rules a child can have apart:
+`access`, `limits`, `limit_extra`, `bed_start`, `bed_end`, `bed_weekend`, and `pins` for the input tiles. The rest
+of the document is the household's, used when nobody picked a name on the TV. The launcher reports who is watching
+in its status (`profile`), each profile's minutes used today (`used_by`, with `_` for the household's), and marks
+each "app" line in the activity log with the child's name; the weekly summary lists screen time by child. The
+`profile` command (`/api/command`, value a child's id or `""`) sets who is watching from the page.
 
 ## Files
 

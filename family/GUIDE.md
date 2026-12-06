@@ -40,6 +40,23 @@ here is in the **Parent** tile on the TV, behind the PIN, and on the parent page
 - **Home Assistant**, if you run it: the page's server can show what is on and today's screen time there, and
   lock the TV or grant free time from an automation (`companion/home-assistant.yaml`).
 
+## Children's profiles
+
+One set of rules for everyone is the default, and nothing changes until you add a child. Add one under
+**Children** in the Parent area, or with **+ Add a child** on the page's Rules tab. Up to six children.
+
+- **Each child has their own** app locks, bedtime hours, daily limits (with their own minutes used) and input
+  PINs. A new child starts as a copy of the household's rules, so adding one never loosens anything; then change
+  theirs. Pick whose rules you are changing with **Rules for** on the TV, or the names on the page's Rules tab.
+- **Shared by everyone:** free time and Free time now, Lock TV now, whether bedtime is on, the skip and the
+  dimming, the volume limit, the theme and the PIN.
+- **Who's watching?** When the TV wakes after a standby as long as the relock time, it shows the children's names
+  and **Everyone**. A child picks their own name; there is no PIN for it, so a child could pick a sibling's. A
+  **Who's watching** tile on Home changes it later, and so does the page's Now tab.
+- **Everyone, or nobody picked**, uses the household's rules: the ones you set with **Rules for: Everyone**.
+- The page's **Activity** tab shows each child's screen time apart, the weekly summary lists it by child, and Ask
+  a parent says which child is asking.
+
 An app opened with the PIN stays open through a short standby, so a quick press of the power button doesn't lock
 the film. After a longer one it asks again: **Relock after standby** sets how long.
 

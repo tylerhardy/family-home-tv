@@ -46,6 +46,8 @@ public class FamilyGuardService extends AccessibilityService {
             LauncherSettingsActivity.class.getName(), HomeSettingsActivity.class.getName()));
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    /** The running gatekeeper, so the Who's watching screen can hand it a change of profile. */
+    private static volatile FamilyGuardService live;
     private String frontPkg, frontClass;
     /** The package whose visit is under way: an unlock ends when another app takes the front. */
     private String visitPkg;
@@ -102,7 +104,13 @@ public class FamilyGuardService extends AccessibilityService {
                 FamilyGate.screenOff();
                 FamilyParentActivity.closeSession();
             } else {
-                FamilyGate.screenOn(c);
+                // After a standby as long as the relock time, whoever was watching may not be: back to the
+                // household's rules, and the children's names on screen if there are profiles.
+                if (FamilyGate.screenOn(c)) {
+                    FamilyStore st = new FamilyStore(c);
+                    st.setActiveProfile(null);
+                    if (!st.profiles().isEmpty()) handler.postDelayed(() -> FamilyWhoActivity.show(c), 1500);
+                }
                 check("screen on");
             }
         }
@@ -194,6 +202,17 @@ public class FamilyGuardService extends AccessibilityService {
                     startTclService(inputPanel());
                     done(id, true, null);
                     break;
+                case "profile": {  // who is watching, set from the page; "" for nobody (the household's rules)
+                    FamilyStore st = new FamilyStore(this);
+                    String want = value == null || value.isEmpty() ? null : value;
+                    if (want != null && !st.profiles().containsKey(want)) {
+                        done(id, false, "No such child on the TV");
+                        return;
+                    }
+                    switchTo(want);
+                    done(id, true, null);
+                    break;
+                }
                 default:
                     done(id, false, "Unknown command");
             }
@@ -336,18 +355,29 @@ public class FamilyGuardService extends AccessibilityService {
                 j.put("volume", am.getStreamVolume(android.media.AudioManager.STREAM_MUSIC))
                         .put("muted", am.isStreamMute(android.media.AudioManager.STREAM_MUSIC));
             }
-            // Today's minutes of each app with a daily limit, for the page's "23 of 60 min".
+            // Today's minutes of each app with a daily limit, for the page's "23 of 60 min": whoever is watching
+            // in "used", and everyone's in "used_by" ("_" for the household), with who is watching now.
             FamilyStore store = new FamilyStore(this);
-            java.util.Map<String, Integer> limits = store.limits();
-            if (!limits.isEmpty()) {
-                java.util.Map<String, Long> used = store.usedToday();
+            String who = store.activeProfile();
+            j.put("profile", who == null ? org.json.JSONObject.NULL : who);
+            org.json.JSONObject by = new org.json.JSONObject();
+            java.util.List<String> scopes = new java.util.ArrayList<>();
+            scopes.add(null);
+            scopes.addAll(store.profiles().keySet());
+            for (String scope : scopes) {
+                FamilyStore ps = FamilyStore.of(this, scope);
+                java.util.Map<String, Integer> limits = ps.limits();
+                if (limits.isEmpty()) continue;
+                java.util.Map<String, Long> used = ps.usedToday();
                 org.json.JSONObject u = new org.json.JSONObject();
                 for (String pkg : limits.keySet()) {
                     Long sec = used.get(pkg);
                     u.put(pkg, sec == null ? 0 : sec / 60);
                 }
-                j.put("used", u);
+                by.put(scope == null ? "_" : scope, u);
+                if (scope == null ? who == null : scope.equals(who)) j.put("used", u);
             }
+            if (by.length() > 0) j.put("used_by", by);
             String s = j.toString();
             long now = android.os.SystemClock.elapsedRealtime();
             if (s.equals(lastStatus) && now - lastStatusAt < 60_000) return;
@@ -441,8 +471,28 @@ public class FamilyGuardService extends AccessibilityService {
         }
     }
 
+    /** Hands the screen to another profile: the time so far counts for the one before, then the rules change. */
+    void switchTo(String profile) {
+        countUsage();
+        new FamilyStore(this).setActiveProfile(profile);
+        warned.clear();
+        FamilyCompanion.event(this, "who", FamilyStore.of(this, null).profileName(profile), null);
+        statusSoon(300);
+        check("profile");
+    }
+
+    /** From the Who's watching screen, on the main thread: through the gatekeeper when it runs. */
+    static void switchProfile(Context ctx, String profile) {
+        FamilyGuardService g = live;
+        if (g != null) g.switchTo(profile);
+        else new FamilyStore(ctx).setActiveProfile(profile);
+    }
+
     @Override
     protected void onServiceConnected() {
+        live = this;
+        // A restart (a reboot, an update) can't know who is in front of the TV: the household's rules until picked.
+        new FamilyStore(this).setActiveProfile(null);
         FamilyLooks.refresh(this);   // the default theme on a new TV; the current one again after an update
         FamilyCompanion.addListener(companion);
         FamilyCompanion.sync(this);
@@ -855,6 +905,7 @@ public class FamilyGuardService extends AccessibilityService {
 
     @Override
     public void onDestroy() {
+        if (live == this) live = null;
         FamilyCompanion.removeListener(companion);
         FamilyCompanion.stopWaiting();
         handler.removeCallbacksAndMessages(null);

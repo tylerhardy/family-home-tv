@@ -67,10 +67,14 @@ final class FamilyGate {
         screenOffAt = System.currentTimeMillis();
     }
 
-    /** Screen back on: an unlock survives a standby shorter than the relock time. */
-    static synchronized void screenOn(Context ctx) {
+    /** Screen back on: an unlock survives a standby shorter than the relock time. True when the standby was as
+     *  long as that, so the gatekeeper also forgets who was watching. */
+    static synchronized boolean screenOn(Context ctx) {
+        boolean longStandby = screenOffAt != 0
+                && System.currentTimeMillis() - screenOffAt >= new FamilyStore(ctx).relockMinutes() * 60_000L;
         expireAfterStandby(ctx);
         screenOffAt = 0;
+        return longStandby;
     }
 
     private static void expireAfterStandby(Context ctx) {

@@ -61,6 +61,7 @@
     <string name="family_tile_steamlink" translatable="false">Game stream</string>
     <string name="family_tile_pc" translatable="false">PC</string>
     <string name="family_tile_parent" translatable="false">Parent</string>
+    <string name="family_tile_who" translatable="false">Who\'s watching</string>
     <string name="family_guard_name" translatable="false">Family gatekeeper</string>
     <string name="family_guard_description" translatable="false">Asks for the parent PIN when a locked app opens, from Home, a remote button, voice or Recents. Reads which app is in front, never what is on screen.</string>
     <item type="id" name="family_badge" />

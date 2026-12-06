@@ -36,6 +36,8 @@ public class FamilyTileActivity extends Activity {
             startActivity(FamilyParentActivity.sessionOpen()
                     ? new Intent(this, FamilyParentActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     : FamilyPinActivity.forParent(this));
+        } else if ("who".equals(key)) {
+            FamilyWhoActivity.show(this);
         } else if (key != null) {
             openInput(key);
         }
@@ -97,7 +99,8 @@ public class FamilyTileActivity extends Activity {
 
     /**
      * Hide each input tile the household didn't map to an input (family_inputs), so a build with no household shows
-     * only Parent. A mapped tile goes back to the manifest default. Written only when the state differs.
+     * only Parent. A mapped tile goes back to the manifest default. Written only when the state differs. Also shows
+     * Who's watching while there are children's profiles.
      */
     static void syncInputTiles(Context ctx) {
         Map<String, String> inputs = new FamilyStore(ctx).inputs();
@@ -112,6 +115,14 @@ public class FamilyTileActivity extends Activity {
                 }
             } catch (RuntimeException ignored) {
             }
+        }
+        // Who's watching: only while there are children's profiles (off in the manifest).
+        ComponentName who = new ComponentName(ctx.getPackageName(), ctx.getPackageName() + ".FamilyTileWho");
+        int want = new FamilyStore(ctx).profiles().isEmpty() ? PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                : PackageManager.COMPONENT_ENABLED_STATE_ENABLED;
+        try {
+            if (pm.getComponentEnabledSetting(who) != want) pm.setComponentEnabledSetting(who, want, PackageManager.DONT_KILL_APP);
+        } catch (RuntimeException ignored) {
         }
     }
 

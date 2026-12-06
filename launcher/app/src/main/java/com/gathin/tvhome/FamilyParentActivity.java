@@ -37,14 +37,16 @@ public class FamilyParentActivity extends Activity {
     private static final long SESSION_MS = 10 * 60_000L;
     private static long sessionFrom = -1;
 
-    private static final int MAIN = 0, APPS = 1, APP_LOCKS = 2, WINDOW = 3, INPUTS = 4, THEMES = 5, FREE_NOW = 6, BEDTIME = 7, LIMITS = 8;
+    private static final int MAIN = 0, APPS = 1, APP_LOCKS = 2, WINDOW = 3, INPUTS = 4, THEMES = 5, FREE_NOW = 6, BEDTIME = 7, LIMITS = 8, CHILDREN = 9;
     private static final int[] LIMIT_CHOICES = {0, 15, 30, 45, 60, 90, 120, 180};
     private static final String[] ACCESS_TEXT = {"PIN", "free time", "always open"};
     private static final int[] RELOCK_CHOICES = {5, 15, 30, 60, 120, 240};
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("h:mm a", Locale.US);
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEEE MMM d", Locale.US);
 
+    /** The rules the screens edit: the household's (null), or one child's profile. */
     private FamilyStore store;
+    private String editing;
     private int screen = MAIN, locksFrom = MAIN;
     private LinearLayout list;
     private TextView heading;
@@ -60,7 +62,7 @@ public class FamilyParentActivity extends Activity {
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        store = new FamilyStore(this);
+        store = FamilyStore.of(this, null);
         float d = getResources().getDisplayMetrics().density;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -128,6 +130,7 @@ public class FamilyParentActivity extends Activity {
             case FREE_NOW: renderFreeNow(); break;
             case BEDTIME: renderBedtime(); break;
             case LIMITS: renderLimits(); break;
+            case CHILDREN: renderChildren(); break;
             default: renderMain();
         }
         renderedScreen = screen;
@@ -135,7 +138,9 @@ public class FamilyParentActivity extends Activity {
     }
 
     private void renderMain() {
-        heading.setText("Parent");
+        Map<String, String> kids = store.profiles();
+        if (editing != null && !kids.containsKey(editing)) setEditing(null);
+        heading.setText(editing == null ? "Parent" : "Parent · rules for " + kids.get(editing));
         row("TV settings", () -> open("com.android.tv.settings", new Intent(Settings.ACTION_SETTINGS)));
         row("Play Store", () -> openApp("com.android.vending"));
         row("All apps", () -> show(APPS));
@@ -143,6 +148,18 @@ public class FamilyParentActivity extends Activity {
             store.setLockedNow(!store.lockedNow());
             render();
         });
+        row("Children: " + (kids.isEmpty() ? "none, one set of rules for everyone" : android.text.TextUtils.join(", ", kids.values())),
+                () -> show(CHILDREN));
+        if (!kids.isEmpty()) {
+            // The four rows below it (app locks, bedtime hours, daily limits, input PINs) edit this profile's copy.
+            row("Rules for: " + (editing == null ? "Everyone" : kids.get(editing)) + "  (change)", () -> {
+                java.util.List<String> order = new ArrayList<>();
+                order.add(null);
+                order.addAll(kids.keySet());
+                setEditing(order.get((order.indexOf(editing) + 1) % order.size()));
+                render();
+            });
+        }
         row("Free time now: " + freeNowText(), () -> show(FREE_NOW));
         row("Free time: " + windowText(), () -> show(WINDOW));
         row("App locks", () -> showLocks(MAIN));
@@ -155,6 +172,64 @@ public class FamilyParentActivity extends Activity {
         row("Theme: " + (look == null ? "none" : FamilyLooks.label(look)), () -> show(THEMES));
         row("Launcher settings", () -> startActivity(new Intent(this, LauncherSettingsActivity.class)));
         row("Lock and go Home", this::lockAndLeave);
+    }
+
+    private void setEditing(String profile) {
+        editing = profile;
+        store = FamilyStore.of(this, profile);
+    }
+
+    /** The children's profiles: add, rename, remove. Each starts as a copy of the household's rules. */
+    private void renderChildren() {
+        Map<String, String> kids = store.profiles();
+        heading.setText("Children");
+        for (Map.Entry<String, String> e : kids.entrySet()) {
+            String id = e.getKey(), name = e.getValue();
+            row(name + "  (rename or remove)", () -> new android.app.AlertDialog.Builder(this)
+                    .setTitle(name)
+                    .setItems(new String[]{"Rename", "Remove " + name}, (dlg, which) -> {
+                        if (which == 0) {
+                            ask("New name for " + name, name, n -> {
+                                store.renameProfile(id, n);
+                                render();
+                            });
+                        } else {
+                            new android.app.AlertDialog.Builder(this).setTitle("Remove " + name + "?")
+                                    .setMessage("Their limits, bedtime hours and app locks go too.")
+                                    .setPositiveButton("Remove", (x, y) -> {
+                                        store.removeProfile(id);
+                                        if (id.equals(editing)) setEditing(null);
+                                        render();
+                                    })
+                                    .setNegativeButton("Keep", null).show();
+                        }
+                    }).show());
+        }
+        if (kids.size() < FamilyStore.MAX_PROFILES) {
+            row("Add a child", () -> ask("Child's name", "", n -> {
+                if (store.addProfile(n) == null) heading.setText("Children: that name can't be used");
+                else render();
+            }));
+        }
+        note("With children here, the TV asks Who's watching? when it wakes after a standby (the relock time), and a"
+                + " Who's watching tile appears on Home. Each child has their own daily limits, bedtime hours, app locks"
+                + " and input PINs, starting as a copy of the household's; pick whose rules to change with Rules for."
+                + " Everyone, or nobody picked, uses the household's. Free time, Lock now and the PIN are shared.");
+    }
+
+    /** A one-line text box in a dialog (the TV's keyboard opens for it). */
+    private void ask(String title, String start, java.util.function.Consumer<String> done) {
+        android.widget.EditText box = new android.widget.EditText(this);
+        box.setSingleLine(true);
+        box.setText(start);
+        box.setSelection(start.length());
+        box.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(24)});
+        new android.app.AlertDialog.Builder(this).setTitle(title).setView(box)
+                .setPositiveButton("Save", (dlg, which) -> {
+                    String n = FamilyStore.cleanName(box.getText().toString());
+                    if (!n.isEmpty()) done.accept(n);
+                })
+                .setNegativeButton("Cancel", null).show();
     }
 
     /** "until 4:35 PM", or "off". */
@@ -239,7 +314,7 @@ public class FamilyParentActivity extends Activity {
 
     /** Bedtime: every night, everything asks for the PIN, as with Lock TV now. */
     private void renderBedtime() {
-        heading.setText("Bedtime: " + bedText());
+        heading.setText("Bedtime" + forWhom() + ": " + bedText());
         LocalTime start = store.bedStart(), end = store.bedEnd();
         if (start.equals(end)) {
             row("Set bedtime: 8:30 PM to 7:00 AM", () -> {
@@ -282,7 +357,7 @@ public class FamilyParentActivity extends Activity {
         row("No bedtime (clear the hours)", () -> setBed(LocalTime.MIDNIGHT, LocalTime.MIDNIGHT));
         note((store.bedWeekendStart() == null ? "Every night, " : "School nights, and other hours on Friday and Saturday, ") + store.zone().getId() + ". Everything asks for the PIN, Always open apps and the inputs too; "
                 + "a PIN unlock from before ends when it starts. Warnings " + android.text.TextUtils.join(", ", store.warnings())
-                + " minutes ahead.");
+                + " minutes ahead." + (editing == null ? "" : " The hours are this child's; on and off, the skip and the dimming are everyone's."));
     }
 
     /**
@@ -322,7 +397,7 @@ public class FamilyParentActivity extends Activity {
 
     /** Each app's daily limit; OK moves it to the next choice. Today's use shows beside it. */
     private void renderLimits() {
-        heading.setText("Daily limits");
+        heading.setText("Daily limits" + forWhom());
         PackageManager pm = getPackageManager();
         Set<String> always = store.alwaysOpen();
         java.util.Map<String, Integer> limits = store.limits();
@@ -366,6 +441,11 @@ public class FamilyParentActivity extends Activity {
                 + "while the app is on screen, and the day starts at midnight.");
     }
 
+    /** " for Sam" while editing a child's rules. */
+    private String forWhom() {
+        return editing == null ? "" : " for " + store.profileName(editing);
+    }
+
     private static String hm(long m) {
         if (m < 60) return m + " min";
         return m / 60 + " h" + (m % 60 == 0 ? "" : " " + m % 60 + " min");
@@ -373,7 +453,7 @@ public class FamilyParentActivity extends Activity {
 
     /** Each app: PIN, free time, or always open; OK moves it to the next. */
     private void renderAppLocks() {
-        heading.setText("App locks");
+        heading.setText("App locks" + forWhom());
         PackageManager pm = getPackageManager();
         Set<String> always = store.alwaysOpen();
         for (ResolveInfo ri : leanbackApps()) {
@@ -413,7 +493,7 @@ public class FamilyParentActivity extends Activity {
     }
 
     private void renderInputs() {
-        heading.setText("Input tiles");
+        heading.setText("Input tiles" + forWhom());
         Set<String> locked = store.lockedInputs();
         Map<String, String> inputs = store.inputs();
         List<String[]> tv = FamilyTileActivity.tvInputs(this);

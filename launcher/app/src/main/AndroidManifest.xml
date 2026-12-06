@@ -276,6 +276,13 @@
             android:excludeFromRecents="true"
             android:screenOrientation="landscape" />
         <activity
+            android:name=".FamilyWhoActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.gathin.tvhome.who"
+            android:screenOrientation="landscape" />
+        <activity
             android:name=".FamilyTileActivity"
             android:exported="false"
             android:excludeFromRecents="true"
@@ -324,6 +331,20 @@
             android:exported="true"
             android:label="@string/family_tile_pc"
             android:icon="@drawable/family_ic_pc">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <!-- Enabled only while there are children's profiles (FamilyTileActivity.syncInputTiles). -->
+        <activity-alias
+            android:name=".FamilyTileWho"
+            android:banner="@drawable/family_banner_who"
+            android:targetActivity=".FamilyTileActivity"
+            android:exported="true"
+            android:enabled="false"
+            android:label="@string/family_tile_who"
+            android:icon="@drawable/family_ic_who">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />

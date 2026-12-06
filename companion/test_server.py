@@ -398,5 +398,82 @@ class AskReason(unittest.TestCase):
         self.assertEqual(a.public(1002)["reason"], "My homework is done")
 
 
+KID = {"id": "a1", "name": "Sam", "access": {"org.example.video": "open"}, "limits": {"org.example.video": 30},
+       "bed_start": "19:30", "bed_end": "07:00", "bed_weekend": None, "limit_extra": None, "pins": {"xbox": True}}
+
+
+class Profiles(unittest.TestCase):
+    def test_profiles_are_checked(self):
+        v = server.validate({"profiles": [KID]})
+        self.assertEqual(v["profiles"], [KID])
+        self.assertEqual(server.validate({})["profiles"], [])
+        two = dict(KID, id="b2")
+        for bad in ([dict(KID, id="A 1")], [dict(KID, name="  ")], [KID, dict(two, name="sam")], [KID, dict(KID, name="Alex")],
+                    [dict(KID, limits={"org.example.video": 0})], [dict(KID, bed_start="7pm")], [dict(KID, pins={"tv": True})],
+                    [dict(KID, id=f"k{i}", name=f"K{i}") for i in range(7)], {"a1": KID}):
+            with self.assertRaises(ValueError, msg=bad):
+                server.validate({"profiles": bad})
+
+    def test_screen_time_by_child(self):
+        ts = lambda h, m=0: dt.datetime(2026, 12, 5, h, m).timestamp()
+        ev = [{"t": ts(10), "k": "app", "label": "Video", "who": "Sam"},
+              {"t": ts(10, 40), "k": "app", "label": "Video"},
+              {"t": ts(11), "k": "app", "label": "Games", "who": "Alex"},
+              {"t": ts(12), "k": "off"}]
+        self.assertAlmostEqual(server.screen_minutes(ev, ts(13), who="Sam")[dt.date(2026, 12, 5)]["Video"], 40)
+        self.assertAlmostEqual(server.screen_minutes(ev, ts(13), who=None)[dt.date(2026, 12, 5)]["Video"], 20)
+        self.assertAlmostEqual(server.screen_minutes(ev, ts(13))[dt.date(2026, 12, 5)]["Video"], 60)
+        _, text = server.weekly_summary(ev, ts(19))
+        self.assertIn("By child: Alex 1 h 00 min, Sam 40 min, Everyone 20 min.", text)
+        _, text = server.weekly_summary([e for e in ev if "who" not in e], ts(19))
+        self.assertNotIn("By child", text)
+
+
+class ProfilesLive(Base):
+    trust = True
+
+    def setUp(self):
+        super().setUp()
+        self.tv = {"Authorization": "Bearer tv-secret", "Content-Type": "application/json"}
+        r = self.req("PUT", "/tv/settings", json.dumps({"settings": {"profiles": [KID]}}), self.tv)
+        self.assertEqual(r.status, 200)
+
+    def status(self, **kw):
+        body = {"screen": True, "pkg": "org.example.video", "label": "Video"} | kw
+        self.assertEqual(self.req("PUT", "/tv/status", json.dumps(body), self.tv).status, 200)
+
+    def test_who_is_watching_marks_the_screen_time(self):
+        self.status()
+        self.status(profile="a1", used={"org.example.video": 12},
+                    used_by={"_": {}, "a1": {"org.example.video": 12}, "../x": {"org.example.video": 1}})
+        state = json.loads(self.req("GET", "/api/state").data)
+        self.assertEqual((state["status"]["profile"], state["status"]["who"]), ("a1", "Sam"))
+        self.assertEqual(state["status"]["used_by"], {"_": {}, "a1": {"org.example.video": 12}})
+        apps = [e for e in json.loads((self.dir / "activity.json").read_text()) if e["k"] == "app"]
+        self.assertEqual([e.get("who") for e in apps], [None, "Sam"])   # same app, new watcher: a new line
+
+    def test_set_who_from_the_page(self):
+        js = {"Content-Type": "application/json", "Remote-User": "parent"}
+        self.assertEqual(self.req("PUT", "/api/command", '{"action":"profile","value":"a1"}', js).status, 200)
+        self.assertEqual(self.req("PUT", "/api/command", '{"action":"profile","value":""}', js).status, 200)
+        self.assertEqual(self.req("PUT", "/api/command", '{"action":"profile","value":"A 1"}', js).status, 400)
+
+    def test_ask_names_the_child(self):
+        body = {"id": "abcdefgh-2", "pkg": "org.example.video", "label": "Video", "asked": True, "who": "Sam"}
+        self.assertEqual(self.req("PUT", "/tv/ask", json.dumps(body), self.tv).status, 200)
+        state = json.loads(self.req("GET", "/api/state").data)
+        self.assertEqual(state["ask"]["who"], "Sam")
+
+    def test_home_assistant_bedtime_follows_the_child(self):
+        old = server.Handler.ha_sha
+        server.Handler.ha_sha = hashlib.sha256(b"ha-secret").hexdigest()
+        self.addCleanup(setattr, server.Handler, "ha_sha", old)
+        self.status(profile="a1")
+        st = json.loads(self.req("GET", "/ha/state", headers={"Authorization": "Bearer ha-secret"}).data)
+        self.assertEqual(st["watching"], "Sam")
+        want = server.in_window("19:30", "07:00", True, None, dt.datetime.now())
+        self.assertEqual(st["bedtime"], want)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -100,9 +100,14 @@ DEFAULTS = {
     "window_weekend": None,       # {"start", "end"}: Saturday and Sunday's free time; null for the same every day
     "bed_weekend": None,          # {"start", "end"}: Friday and Saturday nights' bedtime; null for the same
     "limit_extra": None,          # {"day": YYYY-MM-DD, "minutes": {package: n}}: extra minutes on that day's limits
+    "profiles": [],               # children: [{"id", "name", "access", "limits", "bed_start", "bed_end",
+                                  # "bed_weekend", "limit_extra", "pins": {tile: bool}}]; the rules above are the
+                                  # household's, used when nobody picked a name on the TV
 }
+PROFILE_ID = re.compile(r"^[a-z0-9]{1,12}$")
+MAX_PROFILES, PROFILE_NAME = 6, 24
 WEEKEND_DAYS, WEEKEND_NIGHTS = (5, 6), (4, 5)   # date.weekday(): free time Sat and Sun, bedtime Fri and Sat nights
-COMMANDS = ("home", "off", "on", "volume", "mute", "unmute", "input", "menu", "sources")
+COMMANDS = ("home", "off", "on", "volume", "mute", "unmute", "input", "menu", "sources", "profile")
 # Remote keys the TV's remote service drops (its key map lacks them) or never sends: the launcher opens their
 # panel instead, as a command.
 VIA_LAUNCHER = {"menu": "menu", "input": "sources"}
@@ -110,7 +115,7 @@ MSG_MAX, MSG_TTL = 140, 300
 WAIT_S = 45                       # under Cloudflare's 100 s and Traefik's timeouts
 ACTIVITY_DAYS, ACTIVITY_MAX = 8, 5000
 SNAP_MAX, SNAP_KEEP, SNAP_ASK_S = 4 * 1024 * 1024, 600, 60
-EVENT_KINDS = ("unlock", "lockout", "parent")
+EVENT_KINDS = ("unlock", "lockout", "parent", "who")
 STALE_S = 180                     # a TV that hasn't reported for this long is treated as off
 SILENT_S = 600                    # screen on this long with no report from the launcher: alert
 SESSION_DAYS, SESSIONS_MAX = 30, 20
@@ -257,22 +262,28 @@ OWN_SCREENS = {"Home", "PIN screen", "Parent area"}      # screen time, but not 
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
-def screen_minutes(events, now_s, last_seen=None):
+ANYONE = object()
+
+
+def screen_minutes(events, now_s, last_seen=None, who=ANYONE):
     """{local date: {label: minutes}}, the page's rule: each app runs from its "app" line to the next "app" or "off",
-    the last one until the TV's last report (or now); a stretch over midnight is split between the two days."""
+    the last one until the TV's last report (or now); a stretch over midnight is split between the two days. who
+    keeps only the time of one child (their name), or of nobody picked (None)."""
     segs, cur = [], None
     for e in events:
         if e.get("k") not in ("app", "off"):
             continue
         if cur:
-            segs.append((cur[0], cur[1], e["t"]))
+            segs.append((cur[0], cur[1], e["t"], cur[2]))
             cur = None
         if e["k"] == "app":
-            cur = (e.get("label") or e.get("pkg") or "Something", e["t"])
+            cur = (e.get("label") or e.get("pkg") or "Something", e["t"], e.get("who"))
     if cur:
-        segs.append((cur[0], cur[1], last_seen or now_s))
+        segs.append((cur[0], cur[1], last_seen or now_s, cur[2]))
     days = {}
-    for label, a, end in segs:
+    for label, a, end, by in segs:
+        if who is not ANYONE and by != who:
+            continue
         while a < end:
             d = dt.datetime.fromtimestamp(a).date()
             midnight = dt.datetime.combine(d + dt.timedelta(days=1), dt.time()).timestamp()
@@ -338,6 +349,15 @@ def weekly_summary(events, now_s, last_seen=None):
     if per_day:
         d, m = max(per_day.items(), key=lambda x: x[1])
         lines.append(f"Busiest day: {d.strftime('%A')}, {hm(m)}.")
+    names = sorted({e["who"] for e in events if e.get("k") == "app" and e.get("who") and e["t"] >= cut})
+    if names:
+        each = []
+        for n in names + [None]:
+            d = screen_minutes(events, now_s, last_seen, who=n)
+            m = sum(v for day in week for l, v in d.get(day, {}).items() if l not in IDLE)
+            if m >= 1:
+                each.append(f"{n or 'Everyone'} {hm(m)}")
+        lines.append("By child: " + ", ".join(each) + ".")
     lines.append(f"Asked a parent {asked} time{'s' if asked != 1 else ''}"
                  + (f"; wrong-PIN lockouts: {lockouts}." if lockouts else "."))
     title = f"TV this week ({week[0].strftime('%b %-d')} to {today.strftime('%b %-d')})"
@@ -394,13 +414,13 @@ class Asks:
         if self.cur and self.cur["state"] in ("pending", "allowed") and t - self.cur["seen"] > ASK_STALE:
             self.cur["state"] = "expired"
 
-    def register(self, rid, pkg, label, asked, t, reason=None):
+    def register(self, rid, pkg, label, asked, t, reason=None, who=None):
         """The TV's PIN screen is open (asked=False) or the child pressed Ask a parent (asked=True), with the reason
         they picked. True when Discord should hear about it."""
         self.expire(t)
         if not self.cur or self.cur["id"] != rid:
             self.cur = {"id": rid, "pkg": pkg, "label": label, "at": t, "seen": t, "asked": False, "state": "pending",
-                        "reason": None}
+                        "reason": None, "who": who}
         c = self.cur
         c["seen"] = t
         if asked and reason:
@@ -441,6 +461,7 @@ class Asks:
             return None
         c = self.cur
         return {"id": c["id"], "pkg": c["pkg"], "label": c["label"], "asked": c["asked"], "reason": c.get("reason"),
+                "who": c.get("who"),
                 "at": dt.datetime.fromtimestamp(c["at"], dt.timezone.utc).isoformat(timespec="seconds")}
 
 
@@ -511,6 +532,85 @@ class Notifier:
             sys.stderr.write("%s alert failed: %s\n" % (name, type(e).__name__))
 
 
+def _access(acc, where="access"):
+    if not isinstance(acc, dict) or len(acc) > 500:
+        raise ValueError(f"{where} must be an object")
+    for pkg, a in acc.items():
+        if not PKG.match(pkg) or a not in ACCESS:
+            raise ValueError(f"{where}[{pkg!r}] must be one of {ACCESS}")
+    return dict(acc)
+
+
+def _limits(limits, where="limits"):
+    if limits is None:
+        return None
+    if not isinstance(limits, dict) or len(limits) > 500:
+        raise ValueError(f"{where} must be an object")
+    for pkg, m in limits.items():
+        if not PKG.match(pkg) or not isinstance(m, int) or isinstance(m, bool) or not 1 <= m <= 1440:
+            raise ValueError(f"{where}[{pkg!r}] must be 1 to 1440 minutes")
+    return dict(limits)
+
+
+def _hhmm(v, where):
+    if not isinstance(v, str) or not HHMM.match(v):
+        raise ValueError(f"{where} must be HH:MM")
+    return v
+
+
+def _pair(h, where):
+    if h is None:
+        return None
+    if not isinstance(h, dict) or not all(isinstance(h.get(x), str) and HHMM.match(h[x]) for x in ("start", "end")):
+        raise ValueError(f"{where} must be {{\"start\": HH:MM, \"end\": HH:MM}} or null")
+    return {"start": h["start"], "end": h["end"]}
+
+
+def _extra(x, where="limit_extra"):
+    if x is None:
+        return None
+    if not isinstance(x, dict) or not isinstance(x.get("minutes"), dict) or len(x["minutes"]) > 500:
+        raise ValueError(f"{where} must be {{\"day\": YYYY-MM-DD, \"minutes\": {{package: n}}}} or null")
+    try:
+        dt.date.fromisoformat(x.get("day"))
+    except (TypeError, ValueError):
+        raise ValueError(f"{where}.day must be YYYY-MM-DD")
+    for pkg, m in x["minutes"].items():
+        if not PKG.match(pkg) or not isinstance(m, int) or isinstance(m, bool) or not 1 <= m <= 720:
+            raise ValueError(f"{where}.minutes[{pkg!r}] must be 1 to 720")
+    return {"day": x["day"], "minutes": dict(x["minutes"])}
+
+
+def _profiles(ps):
+    """The children's profiles: each a name and its own copy of the rules a child can have apart."""
+    if ps is None:
+        return []
+    if not isinstance(ps, list) or len(ps) > MAX_PROFILES:
+        raise ValueError(f"profiles must be a list of at most {MAX_PROFILES}")
+    out, ids, names = [], set(), set()
+    for i, p in enumerate(ps):
+        w = f"profiles[{i}]"
+        if not isinstance(p, dict) or not isinstance(p.get("id"), str) or not PROFILE_ID.match(p["id"]):
+            raise ValueError(f"{w}.id must be 1 to 12 lowercase letters or digits")
+        name = short(p.get("name"), PROFILE_NAME) if isinstance(p.get("name"), str) else None
+        if not name:
+            raise ValueError(f"{w}.name is required")
+        if p["id"] in ids or name.lower() in names:
+            raise ValueError(f"{w}: two children with the same id or name")
+        ids.add(p["id"]); names.add(name.lower())
+        pins = p.get("pins") or {}
+        if not isinstance(pins, dict) or set(pins) - set(INPUT_TILES):
+            raise ValueError(f"{w}.pins names the tiles " + ", ".join(INPUT_TILES))
+        out.append({"id": p["id"], "name": name, "access": _access(p.get("access", {}), w + ".access"),
+                    "limits": _limits(p.get("limits") or {}, w + ".limits"),
+                    "bed_start": _hhmm(p.get("bed_start", DEFAULTS["bed_start"]), w + ".bed_start"),
+                    "bed_end": _hhmm(p.get("bed_end", DEFAULTS["bed_end"]), w + ".bed_end"),
+                    "bed_weekend": _pair(p.get("bed_weekend"), w + ".bed_weekend"),
+                    "limit_extra": _extra(p.get("limit_extra"), w + ".limit_extra"),
+                    "pins": {k: bool(v) for k, v in pins.items()}})
+    return out
+
+
 def validate(s):
     """A clean copy of a settings document, or ValueError naming the first bad field."""
     if not isinstance(s, dict):
@@ -533,13 +633,7 @@ def validate(s):
     if not isinstance(r, int) or not 1 <= r <= 1440:
         raise ValueError("relock_minutes must be 1 to 1440")
     out["relock_minutes"] = r
-    acc = s.get("access", {})
-    if not isinstance(acc, dict) or len(acc) > 500:
-        raise ValueError("access must be an object")
-    for pkg, a in acc.items():
-        if not PKG.match(pkg) or a not in ACCESS:
-            raise ValueError(f"access[{pkg!r}] must be one of {ACCESS}")
-    out["access"] = dict(acc)
+    out["access"] = _access(s.get("access", {}))
     look = s.get("look")
     if look is not None and (not isinstance(look, str) or not re.match(r"^[a-z0-9_-]{1,40}$", look)):
         raise ValueError("look must be a theme name")
@@ -587,22 +681,11 @@ def validate(s):
             clean[key] = {"input": src, "pin": bool(t.get("pin", False))}
         tiles = clean
     out["inputs"] = tiles
-    limits = s.get("limits")
-    if limits is not None:
-        if not isinstance(limits, dict) or len(limits) > 500:
-            raise ValueError("limits must be an object")
-        for pkg, m in limits.items():
-            if not PKG.match(pkg) or not isinstance(m, int) or isinstance(m, bool) or not 1 <= m <= 1440:
-                raise ValueError(f"limits[{pkg!r}] must be 1 to 1440 minutes")
-        limits = dict(limits)
-    out["limits"] = limits
+    out["limits"] = _limits(s.get("limits"))
     out["bed_on"] = bool(s.get("bed_on", True))
     out["bed_dim"] = bool(s.get("bed_dim", True))
     for k in ("bed_start", "bed_end"):
-        v = s.get(k, DEFAULTS[k])
-        if not isinstance(v, str) or not HHMM.match(v):
-            raise ValueError(f"{k} must be HH:MM")
-        out[k] = v
+        out[k] = _hhmm(s.get(k, DEFAULTS[k]), k)
     bskip = s.get("bed_skip")
     if bskip is not None:
         try:
@@ -611,25 +694,9 @@ def validate(s):
             raise ValueError("bed_skip must be YYYY-MM-DD or null")
     out["bed_skip"] = bskip
     for k in ("window_weekend", "bed_weekend"):
-        h = s.get(k)
-        if h is not None:
-            if not isinstance(h, dict) or not all(isinstance(h.get(x), str) and HHMM.match(h[x]) for x in ("start", "end")):
-                raise ValueError(f"{k} must be {{\"start\": HH:MM, \"end\": HH:MM}} or null")
-            h = {"start": h["start"], "end": h["end"]}
-        out[k] = h
-    x = s.get("limit_extra")
-    if x is not None:
-        if not isinstance(x, dict) or not isinstance(x.get("minutes"), dict) or len(x["minutes"]) > 500:
-            raise ValueError("limit_extra must be {\"day\": YYYY-MM-DD, \"minutes\": {package: n}} or null")
-        try:
-            dt.date.fromisoformat(x.get("day"))
-        except (TypeError, ValueError):
-            raise ValueError("limit_extra.day must be YYYY-MM-DD")
-        for pkg, m in x["minutes"].items():
-            if not PKG.match(pkg) or not isinstance(m, int) or isinstance(m, bool) or not 1 <= m <= 720:
-                raise ValueError(f"limit_extra.minutes[{pkg!r}] must be 1 to 720")
-        x = {"day": x["day"], "minutes": dict(x["minutes"])}
-    out["limit_extra"] = x
+        out[k] = _pair(s.get(k), k)
+    out["limit_extra"] = _extra(s.get("limit_extra"))
+    out["profiles"] = _profiles(s.get("profiles"))
     return out
 
 
@@ -810,6 +877,9 @@ class Handler(BaseHTTPRequestHandler):
         bonus_on = bool(bonus) and dt.datetime.fromisoformat(bonus.replace("Z", "+00:00")).timestamp() > t
         seen = st["seen"] if st and not online else None
         today = screen_minutes(events, t, seen).get(now_local.date(), {})
+        # Bedtime follows whoever is watching: their own hours, else the household's.
+        kid = next((p for p in s.get("profiles") or [] if st and p["id"] == st.get("profile")), None)
+        bed = kid or s
         return {
             "online": online,
             "screen": bool(online and st.get("screen")),
@@ -818,8 +888,9 @@ class Handler(BaseHTTPRequestHandler):
             "playing": bool(online and st.get("playing")),
             "volume": st.get("volume") if online else None,
             "locked": bool(s.get("locked")),
-            "bedtime": in_window(s.get("bed_start", "00:00"), s.get("bed_end", "00:00"), s.get("bed_on", True),
-                                 s.get("bed_skip"), now_local, s.get("bed_weekend"), WEEKEND_NIGHTS),
+            "bedtime": in_window(bed.get("bed_start", "00:00"), bed.get("bed_end", "00:00"), s.get("bed_on", True),
+                                 s.get("bed_skip"), now_local, bed.get("bed_weekend"), WEEKEND_NIGHTS),
+            "watching": kid["name"] if kid and online else None,
             "free_time": bonus_on or in_window(s.get("window_start", "00:00"), s.get("window_end", "00:00"),
                                                s.get("window_on", True), s.get("window_skip"), now_local,
                                                s.get("window_weekend"), WEEKEND_DAYS),
@@ -885,7 +956,8 @@ class Handler(BaseHTTPRequestHandler):
         st = Handler.status
         if not st:
             return None
-        out = {k: st.get(k) for k in ("screen", "pkg", "label", "title", "sub", "playing", "volume", "muted", "used")}
+        out = {k: st.get(k) for k in ("screen", "pkg", "label", "title", "sub", "playing", "volume", "muted", "used",
+                                      "used_by", "profile", "who")}
         iso = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat(timespec="seconds")
         out["seen"], out["since"] = iso(st["seen"]), iso(st["since"])
         out["stale"] = time.time() - st["seen"] > STALE_S
@@ -1115,6 +1187,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("volume is 0 to 100")
                 if action == "input" and (not isinstance(value, str) or not re.match(r"^[a-z0-9_]{1,40}$", value)):
                     raise ValueError("input is an input key")
+                if action == "profile" and (not isinstance(value, str) or value and not PROFILE_ID.match(value)):
+                    raise ValueError("profile is a child's id, or \"\" for everyone")
                 return self.send(200, {"id": self.queue_command(action, value)})
             if path == "/tv/command":
                 if not self.tv_ok():
@@ -1166,14 +1240,16 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("id and pkg are required")
                 label = str(data.get("label") or pkg)[:80]
                 reason = short(data.get("reason"), 60) if isinstance(data.get("reason"), str) else None
+                who = short(data.get("who"), PROFILE_NAME) if isinstance(data.get("who"), str) else None
                 with LOCK:
                     was = self.asks.cur and self.asks.cur["id"] == rid and self.asks.cur["asked"]
-                    ping = self.asks.register(rid, pkg, label, bool(data.get("asked")), time.time(), reason)
+                    ping = self.asks.register(rid, pkg, label, bool(data.get("asked")), time.time(), reason, who)
                     if data.get("asked") and not was:
-                        self.activity.add("asked", label=label, **({"reason": reason} if reason else {}))
+                        self.activity.add("asked", label=label, **({"reason": reason} if reason else {}),
+                                          **({"who": who} if who else {}))
                 if ping:
                     why = f" ({reason})" if reason else ""
-                    self.notifier.send("ask", "The TV is asking for a parent",
+                    self.notifier.send("ask", f"{who} is asking for a parent" if who else "The TV is asking for a parent",
                                        f"{label}{why}: allow it or not on the page.", priority=4, tags=("tv",))
                 return self.send(200, {"ok": True})
             if path == "/tv/settings":
@@ -1196,21 +1272,29 @@ class Handler(BaseHTTPRequestHandler):
                       "playing": None if playing is None else bool(playing),
                       "volume": data.get("volume") if isinstance(data.get("volume"), int) else None,
                       "muted": None if data.get("muted") is None else bool(data.get("muted"))}
-                used = data.get("used")
-                st["used"] = ({k: v for k, v in list(used.items())[:200] if PKG.match(str(k)) and isinstance(v, int)
-                               and 0 <= v <= 1440} if isinstance(used, dict) else {})
+                def minutes(used):
+                    return ({k: v for k, v in list(used.items())[:200] if PKG.match(str(k)) and isinstance(v, int)
+                             and 0 <= v <= 1440} if isinstance(used, dict) else {})
+                st["used"] = minutes(data.get("used"))
+                by = data.get("used_by")
+                st["used_by"] = ({k: minutes(v) for k, v in list(by.items())[:MAX_PROFILES + 1]
+                                  if k == "_" or PROFILE_ID.match(str(k))} if isinstance(by, dict) else {})
+                prof = data.get("profile")
+                st["profile"] = prof if isinstance(prof, str) and PROFILE_ID.match(prof) else None
                 t = time.time()
                 with LOCK:
+                    names = {p["id"]: p["name"] for p in self.store.doc["settings"].get("profiles") or []}
+                    st["who"] = names.get(st["profile"])
                     old = Handler.status
                     gone = not old or t - old["seen"] > STALE_S
-                    moved = gone or (old["screen"], old["pkg"]) != (st["screen"], st["pkg"])
+                    moved = gone or (old["screen"], old["pkg"], old.get("profile")) != (st["screen"], st["pkg"], st["profile"])
                     st["since"] = t if moved else old["since"]
                     st["seen"] = t
                     if old and gone and old["screen"]:
                         self.activity.add("off", at=old["seen"], quiet=True)   # it stopped reporting back then
                     if moved:
                         if st["screen"]:
-                            self.activity.add("app", pkg=pkg, label=st["label"])
+                            self.activity.add("app", pkg=pkg, label=st["label"], **({"who": st["who"]} if st["who"] else {}))
                         else:
                             self.activity.add("off")
                     if st["screen"] and st["title"] and (moved or st["title"] != old.get("title")):

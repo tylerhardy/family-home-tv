@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- family: Who's watching tile icon, two people. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M17,10a6,6 0,1 1,0 12a6,6 0,1 1,0 -12zM5,38c0,-7.2 5.4,-12 12,-12s12,4.8 12,12z" />
+    <path android:fillColor="#B3FFFFFF" android:pathData="M32,14a5,5 0,1 1,0 10a5,5 0,1 1,0 -10zM31,38c0,-4.6 -1.7,-8.4 -4.4,-10.8c1.6,-0.8 3.4,-1.2 5.4,-1.2c6,0 11,4.4 11,12z" />
+</vector>

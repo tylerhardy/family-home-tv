@@ -53,6 +53,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 .seg button { border: 0; border-radius: 0; min-height: 34px; padding: 6px 10px; font-size: 14px; background: transparent; }
 .seg button + button { border-left: 1px solid var(--line); }
 .seg button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); }
+.chips button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .times { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .extra { display: inline-flex; gap: 6px; margin-top: 6px; }
 .extra button { padding: 4px 10px; min-height: 32px; }
@@ -133,6 +134,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
   <section data-tab="now" aria-labelledby="h-on">
     <h2 id="h-on">On the TV</h2>
     <div><div class="big" id="on-app">…</div><div id="on-title"></div><div class="sub" id="on-since"></div></div>
+    <div class="row" id="who-row" hidden><label for="who-now">Who's watching</label><select id="who-now" style="width:8.5em"></select></div>
     <button id="snap-btn">Take a snapshot</button>
     <div id="snap" hidden>
       <img id="snap-img" alt="What the TV showed">
@@ -213,6 +215,13 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
   </section>
 
   <!-- Rules -->
+  <section data-tab="rules" aria-labelledby="h-kids">
+    <h2 id="h-kids">Children</h2>
+    <div class="sub" id="kids-sub" style="margin-bottom:8px"></div>
+    <div class="chips" id="kids" role="group" aria-label="Whose rules to change"></div>
+    <div class="chips" id="kid-edit" style="margin-top:8px" hidden><button id="kid-rename">Rename</button><button id="kid-remove">Remove</button></div>
+  </section>
+
   <section data-tab="rules" aria-labelledby="h-free">
     <h2 id="h-free">Free time</h2>
     <div class="row"><span>Free time<br><span class="sub" id="free-sub"></span></span>
@@ -269,6 +278,7 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
   <!-- Activity -->
   <section data-tab="activity" aria-labelledby="h-today">
     <h2 id="h-today">Today</h2>
+    <div class="chips" id="act-who" role="group" aria-label="Whose screen time" style="margin-bottom:8px" hidden></div>
     <div class="row"><span>Screen time</span><strong id="today-total">…</strong></div>
     <div id="today-apps"></div>
   </section>
@@ -313,6 +323,13 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
 // A logged-out session: every api/ call answers 401, and the page goes to the login.
 { const f = window.fetch; window.fetch = async (...a) => { const r = await f(...a); if (r.status === 401 && String(a[0]).startsWith("api/")) location.href = "login"; return r; }; }
 let doc = null, activity = null, logDays = 2;
+// Children's profiles: the Rules tab edits one child's copy of the rules they have apart (scope, an id), or the
+// household's (null); R() is that copy. The Activity tab can show one child's screen time (actWho: a name, "" for
+// nobody picked, or "*" for everyone together).
+let scope = null, actWho = "*";
+try { scope = localStorage.getItem("scope") || null; } catch (_) {}
+const kids = s => s.profiles || [];
+const R = s => (scope && kids(s).find(p => p.id === scope)) || s;
 const $ = id => document.getElementById(id);
 const label = n => n.replace(/[-_]/g, " ").replace(/^./, c => c.toUpperCase());
 const fmt12 = t => { let [h, m] = t.split(":").map(Number); const ap = h < 12 ? "AM" : "PM"; h = h % 12 || 12; return `${h}:${String(m).padStart(2, "0")} ${ap}`; };
@@ -406,6 +423,7 @@ function renderTiles(s, tv) {
   const sources = tv.tv_inputs || [];
   for (const t of tv.tiles) {
     const cur = s.inputs[t.key] || { input: null, pin: false };
+    const pinned = scope ? !!(R(s).pins || {})[t.key] : !!cur.pin;
     const row = document.createElement("div"); row.className = "row";
     const name = document.createElement("label"); name.textContent = t.label; name.htmlFor = "tile-" + t.key; row.append(name);
     const sel = document.createElement("select"); sel.id = "tile-" + t.key; sel.style.width = "8.5em";
@@ -416,9 +434,12 @@ function renderTiles(s, tv) {
     sel.onchange = () => change(x => { x.inputs[t.key] = { input: sel.value || null, pin: cur.pin }; },
       t.label + ": " + (sel.value ? sel.selectedOptions[0].text : "not shown"));
     const pin = document.createElement("button"); pin.className = "switch"; pin.setAttribute("role", "switch");
-    pin.setAttribute("aria-checked", !!cur.pin); pin.setAttribute("aria-label", t.label + " needs the PIN");
+    pin.setAttribute("aria-checked", pinned); pin.setAttribute("aria-label", t.label + " needs the PIN");
     if (!cur.input) { pin.style.visibility = "hidden"; pin.tabIndex = -1; pin.setAttribute("aria-hidden", "true"); }
-    pin.onclick = () => change(x => { x.inputs[t.key] = { input: cur.input, pin: !cur.pin }; }, t.label + (cur.pin ? ": open" : ": needs the PIN"));
+    pin.onclick = () => change(x => {
+      if (scope) { const r = R(x); r.pins = {...(r.pins || {}), [t.key]: !pinned}; }
+      else x.inputs[t.key] = { input: cur.input, pin: !cur.pin };
+    }, t.label + (pinned ? ": open" : ": needs the PIN") + forWhom());
     const right = document.createElement("div"); right.className = "chips"; right.style.flex = "0 0 auto"; right.style.alignItems = "center";
     const pinText = document.createElement("span"); pinText.className = "sub"; pinText.textContent = "PIN"; if (!cur.input) pinText.style.visibility = "hidden";
     right.append(sel, pinText, pin); row.append(right); box.append(row);
@@ -436,10 +457,12 @@ function renderLimits(s, tv) {
   if (s.limits == null || !list.length) {
     box.innerHTML = '<div class="sub">Appears once the TV runs a launcher with daily limits and has connected.</div>'; return;
   }
-  const used = (doc.status && doc.status.used) || {}, today = localDate(new Date());
-  const extra = s.limit_extra && s.limit_extra.day === today ? s.limit_extra.minutes : {};
+  // Today's use for the profile shown: the TV reports each one's ("_" for the household's).
+  const st = doc.status || {}, r = R(s);
+  const used = (st.used_by && st.used_by[scope || "_"]) || (scope ? {} : st.used) || {}, today = localDate(new Date());
+  const extra = r.limit_extra && r.limit_extra.day === today ? r.limit_extra.minutes : {};
   for (const a of list) {
-    const cur = s.limits[a.pkg] || 0, more = extra[a.pkg] || 0, total = cur + more;
+    const cur = (r.limits || {})[a.pkg] || 0, more = extra[a.pkg] || 0, total = cur + more;
     const row = document.createElement("div"); row.className = "row";
     const name = document.createElement("label"); name.htmlFor = "limit-" + a.pkg; name.textContent = a.label;
     if (cur) {
@@ -451,9 +474,10 @@ function renderLimits(s, tv) {
       for (const m of [15, 30]) {
         const btn = document.createElement("button"); btn.textContent = "+" + m; btn.setAttribute("aria-label", `${m} more minutes of ${a.label} today`);
         btn.onclick = () => change(x => {
-          if (!x.limit_extra || x.limit_extra.day !== today) x.limit_extra = {day: today, minutes: {}};
-          x.limit_extra.minutes[a.pkg] = (x.limit_extra.minutes[a.pkg] || 0) + m;
-        }, `${a.label}: ${m} more minutes today`);
+          const r = R(x);
+          if (!r.limit_extra || r.limit_extra.day !== today) r.limit_extra = {day: today, minutes: {}};
+          r.limit_extra.minutes[a.pkg] = (r.limit_extra.minutes[a.pkg] || 0) + m;
+        }, `${a.label}: ${m} more minutes today` + forWhom());
         give.append(btn);
       }
       name.append(document.createElement("br"), give);
@@ -463,28 +487,76 @@ function renderLimits(s, tv) {
     for (const m of LIMIT_CHOICES) sel.append(new Option(hm(m), String(m)));
     if (cur && !LIMIT_CHOICES.includes(cur)) sel.append(new Option(hm(cur), String(cur)));
     sel.value = String(cur);
-    sel.onchange = () => change(x => { const m = Number(sel.value); if (m) x.limits[a.pkg] = m; else delete x.limits[a.pkg]; },
-      a.label + ": " + (Number(sel.value) ? sel.selectedOptions[0].text + " a day" : "no limit"));
+    sel.onchange = () => change(x => { const r = R(x); r.limits = r.limits || {}; const m = Number(sel.value); if (m) r.limits[a.pkg] = m; else delete r.limits[a.pkg]; },
+      a.label + ": " + (Number(sel.value) ? sel.selectedOptions[0].text + " a day" : "no limit") + forWhom());
     row.append(name, sel); box.append(row);
   }
 }
 
 function renderBedtime(s) {
-  const ready = s.limits != null, set = s.bed_start !== s.bed_end;
+  // The hours are the profile's; on and off, the skip and the dimming are everyone's.
+  const b = R(s), ready = s.limits != null, set = b.bed_start !== b.bed_end;
   $("bed_on").setAttribute("aria-checked", !!s.bed_on);
-  $("bed-sub").textContent = !set ? "no hours set" : `${fmt12(s.bed_start)} to ${fmt12(s.bed_end)}, ` +
-    (s.bed_weekend ? "school nights" + weekendText(s.bed_weekend, "Fri and Sat nights") : "every night");
-  renderWeekend("we-bed", "we-bed-times", "bed_we_start", "bed_we_end", s.bed_weekend);
+  $("bed-sub").textContent = !set ? "no hours set" : `${fmt12(b.bed_start)} to ${fmt12(b.bed_end)}, ` +
+    (b.bed_weekend ? "school nights" + weekendText(b.bed_weekend, "Fri and Sat nights") : "every night") + forWhom();
+  renderWeekend("we-bed", "we-bed-times", "bed_we_start", "bed_we_end", b.bed_weekend);
   $("bed_dim").setAttribute("aria-checked", s.bed_dim !== false);
-  $("bed_start").value = s.bed_start; $("bed_end").value = s.bed_end;
+  $("bed_start").value = b.bed_start; $("bed_end").value = b.bed_end;
   const today = localDate(new Date()), skipping = s.bed_skip && s.bed_skip >= today;
   $("bed-skip-row").hidden = !s.bed_on || !set;
-  $("bed-skip-text").textContent = skipping ? `Skipping ${day(s.bed_skip)}` : `Next: ${day(nextBed(s))}`;
+  $("bed-skip-text").textContent = skipping ? `Skipping ${day(s.bed_skip)}` : `Next: ${day(nextBed(b))}`;
   $("bed-skip").textContent = skipping ? "Undo" : "Skip it";
   for (const id of ["bed_on", "bed_dim", "bed_start", "bed_end", "bed-skip", "we-bed", "bed_we_start", "bed_we_end"]) $(id).disabled = !ready;
   $("bed-note").textContent = ready ? "At bedtime everything asks for the PIN, as with Lock the TV. The TV warns before it starts."
     : "Appears once the TV runs a launcher with bedtime and has connected.";
 }
+
+function forWhom() { const k = scope && kids(doc.settings).find(p => p.id === scope); return k ? " for " + k.name : ""; }
+function newId() { let id = ""; while (id.length < 8) id += Math.random().toString(36).slice(2); return id.slice(0, 8); }
+function setScope(id) { scope = id; try { id ? localStorage.setItem("scope", id) : localStorage.removeItem("scope"); } catch (_) {} }
+function renderKids(s) {
+  const ks = kids(s);
+  if (scope && !ks.some(k => k.id === scope)) setScope(null);
+  const box = $("kids"); box.replaceChildren();
+  const cur = ks.find(k => k.id === scope);
+  $("kids-sub").textContent = !ks.length
+    ? "One set of rules for everyone. Add a child to give them their own app locks, bedtime hours, daily limits and input PINs; the TV then asks Who's watching? when it wakes."
+    : cur ? `App locks, bedtime hours, daily limits and input PINs below are ${cur.name}'s. Free time, Lock the TV, bedtime on and off and the volume limit are everyone's.`
+    : "Below are the household's rules: for Everyone, and whenever nobody picked a name on the TV.";
+  const chip = (text, on, click, labelText) => { const b = document.createElement("button"); b.textContent = text;
+    if (on !== null) b.setAttribute("aria-pressed", on); if (labelText) b.setAttribute("aria-label", labelText); b.onclick = click; box.append(b); };
+  if (ks.length) {
+    chip("Everyone", !scope, () => { setScope(null); render(); });
+    for (const k of ks) chip(k.name, scope === k.id, () => { setScope(k.id); render(); }, k.name + "'s rules");
+  }
+  if (ks.length < 6) chip("+ Add a child", null, () => {
+    const name = (prompt("Child's name") || "").trim().replace(/\s+/g, " ").slice(0, 24);
+    if (!name) return;
+    if (ks.some(k => k.name.toLowerCase() === name.toLowerCase())) return toast("There is already a " + name);
+    const id = newId();
+    change(x => {
+      // A new child starts as a copy of the household's rules, so adding one never loosens anything.
+      const pins = {}; for (const [t, v] of Object.entries(x.inputs || {})) pins[t] = !!v.pin;
+      x.profiles = [...kids(x), {id, name, access: {...x.access}, limits: {...(x.limits || {})}, bed_start: x.bed_start,
+        bed_end: x.bed_end, bed_weekend: x.bed_weekend ? {...x.bed_weekend} : null, limit_extra: null, pins}];
+    }, name + " added").then(() => { if (kids(doc.settings).some(k => k.id === id)) { setScope(id); render(); } });
+  });
+  $("kid-edit").hidden = !cur;
+}
+$("kid-rename").onclick = () => {
+  const cur = kids(doc.settings).find(k => k.id === scope); if (!cur) return;
+  const name = (prompt("New name for " + cur.name, cur.name) || "").trim().replace(/\s+/g, " ").slice(0, 24);
+  if (!name || name === cur.name) return;
+  if (kids(doc.settings).some(k => k.id !== cur.id && k.name.toLowerCase() === name.toLowerCase())) return toast("There is already a " + name);
+  change(x => R(x).name = name, "Renamed to " + name);
+};
+$("kid-remove").onclick = () => {
+  const cur = kids(doc.settings).find(k => k.id === scope); if (!cur) return;
+  if (!confirm(`Remove ${cur.name}? Their app locks, bedtime hours and limits go too.`)) return;
+  const id = cur.id;
+  change(x => x.profiles = kids(x).filter(k => k.id !== id), cur.name + " removed").then(() => { setScope(null); render(); });
+};
+$("who-now").onchange = e => command("profile", e.target.value);
 
 function render() {
   const s = doc.settings, tv = doc.tv;
@@ -502,16 +574,17 @@ function render() {
   const list = tv.apps.filter(a => !a.always);
   if (!list.length) apps.innerHTML = '<div class="sub">The app list appears once the TV has connected.</div>';
   for (const a of list) {
-    const cur = s.access[a.pkg] || "pin";
+    const cur = R(s).access[a.pkg] || "pin";
     const row = document.createElement("div"); row.className = "row";
     const name = document.createElement("span"); name.textContent = a.label; row.append(name);
     const seg = document.createElement("div"); seg.className = "seg"; seg.setAttribute("role", "group"); seg.setAttribute("aria-label", a.label);
     for (const [v, t] of [["pin", "PIN"], ["free", "Free"], ["open", "Open"]]) {
       const b = document.createElement("button"); b.textContent = t; b.setAttribute("aria-pressed", cur === v);
-      b.onclick = () => change(x => x.access[a.pkg] = v, `${a.label}: ${t}`); seg.append(b);
+      b.onclick = () => change(x => R(x).access[a.pkg] = v, `${a.label}: ${t}` + forWhom()); seg.append(b);
     }
     row.append(seg); apps.append(row);
   }
+  renderKids(s);
   renderTiles(s, tv);
   renderBedtime(s);
   renderLimits(s, tv);
@@ -530,7 +603,7 @@ function render() {
   $("ask").hidden = !ask; $("ask-count").hidden = !ask;
   if (ask) {
     $("h-ask").textContent = ask.asked ? "Asking for you" : "Waiting for the PIN";
-    $("ask-app").textContent = "Open " + ask.label + "?" + (ask.reason ? " “" + ask.reason + "”" : "");
+    $("ask-app").textContent = (ask.who ? ask.who + ": open " : "Open ") + ask.label + "?" + (ask.reason ? " “" + ask.reason + "”" : "");
     $("ask-when").textContent = (ask.asked ? "Asked at " : "On screen since ") + clock(ask.at) + " · Allow works for this visit only";
   }
   const looks = tv.looks.length ? tv.looks : (s.look ? [s.look] : []);
@@ -558,6 +631,12 @@ function render() {
   } else if (c && c.id === cmdWanted && Date.now() - cmdAt > 20000) {
     cmdWanted = null; toast("The TV didn't answer. Is it on?");
   }
+  const ks = kids(s), st2 = doc.status;
+  $("who-row").hidden = !ks.length || !st2 || st2.stale || !st2.screen;
+  if (ks.length && document.activeElement !== $("who-now")) {
+    $("who-now").replaceChildren(new Option("Everyone", ""), ...ks.map(k => new Option(k.name, k.id)));
+    $("who-now").value = (st2 && st2.profile) || "";
+  }
   $("conn-seen").textContent = tv.seen ? ago(tv.seen) : "never";
   $("conn-changed").textContent = doc.updated ? ago(doc.updated) + (doc.by ? " · " + (doc.by === "tv" ? "on the TV" : doc.by) : "") : "never";
 }
@@ -570,7 +649,7 @@ function segments(events, status) {
   for (const e of events) {
     if (e.k !== "app" && e.k !== "off") continue;
     if (cur) { cur.end = e.t * 1000; out.push(cur); cur = null; }
-    if (e.k === "app") cur = { label: e.label || e.pkg || "Something", start: e.t * 1000 };
+    if (e.k === "app") cur = { label: e.label || e.pkg || "Something", start: e.t * 1000, who: e.who || "" };
   }
   if (cur) { cur.end = status && status.stale ? new Date(status.seen).getTime() : Date.now(); out.push(cur); }
   return out;
@@ -590,7 +669,8 @@ function perDay(segs) {
 function logText(e) {
   const who = e.by && e.by !== "tv" ? " (" + e.by + ")" : e.by === "tv" ? " (on the TV)" : "";
   switch (e.k) {
-    case "app": return "Opened " + (e.label || e.pkg);
+    case "app": return (e.who ? e.who + " opened " : "Opened ") + (e.label || e.pkg);
+    case "who": return e.label ? e.label + " is watching" : "Everyone is watching (the household's rules)";
     case "off": return e.quiet ? "TV stopped reporting (off or unplugged)" : "Screen off";
     case "title": return "Watching “" + e.title + "”" + (e.sub ? " · " + e.sub : "") + (e.label ? " on " + e.label : "");
     case "lock": return (e.on ? "TV locked" : "TV unlocked") + who;
@@ -598,14 +678,15 @@ function logText(e) {
     case "msg": return "Message: “" + e.text + "”";
     case "allow": return "Allowed " + (e.label || "an app") + " from the phone";
     case "deny": return "Said not now to " + (e.label || "an app");
-    case "asked": return "Asked for a parent: " + (e.label || "an app") + (e.reason ? " (“" + e.reason + "”)" : "");
+    case "asked": return (e.who ? e.who + " asked" : "Asked") + " for a parent: " + (e.label || "an app") + (e.reason ? " (“" + e.reason + "”)" : "");
     case "unlock": return "Opened " + (e.label || "an app") + " with the PIN";
     case "parent": return "Parent area opened with the PIN";
     case "lockout": return "Wrong PIN too often: locked for " + (e.minutes || "a few") + " min";
     case "remote": return (e.text === "paired" ? "Remote paired" : "Power pressed on the remote") + who;
     case "snap": return e.ok ? "Snapshot taken" : "Snapshot failed";
     case "cmd": return ({ off: "Turned off", on: "Turned on", home: "Sent Home", mute: "Muted", unmute: "Unmuted",
-      volume: "Volume set to " + e.value, input: "Switched to " + e.value }[e.action] || e.action) + " from the phone" + who;
+      volume: "Volume set to " + e.value, input: "Switched to " + e.value,
+      profile: "Watching set to " + (e.value ? ((doc && kids(doc.settings).find(k => k.id === e.value)) || {name: "a child"}).name : "Everyone") }[e.action] || e.action) + " from the phone" + who;
     case "sleep": return (e.until ? "Sleep timer: off at " + clock(e.until) : "Sleep timer cancelled") + who;
     case "volmax": return (e.v ? "Volume limit " + e.v : "Volume limit removed") + who;
     default: return e.k;
@@ -613,7 +694,16 @@ function logText(e) {
 }
 function renderActivity() {
   if (!activity) return;
-  const ev = activity.events, days = perDay(segments(ev, doc && doc.status));
+  const ev = activity.events;
+  // Whose screen time: everyone together, one child, or nobody picked.
+  const names = [...new Set(ev.filter(e => e.k === "app" && e.who).map(e => e.who))].sort();
+  if (actWho !== "*" && actWho !== "" && !names.includes(actWho)) actWho = "*";
+  const wb = $("act-who"); wb.replaceChildren(); wb.hidden = !names.length;
+  for (const [v, t] of [["*", "Everyone together"], ...names.map(n => [n, n]), ["", "Nobody picked"]]) {
+    const b = document.createElement("button"); b.textContent = t; b.setAttribute("aria-pressed", actWho === v);
+    b.onclick = () => { actWho = v; renderActivity(); }; wb.append(b);
+  }
+  const days = perDay(segments(ev, doc && doc.status).filter(g => actWho === "*" || g.who === actWho));
   const today = localDate(new Date()), t = days[today] || {};
   const rows = Object.entries(t).filter(([l]) => !IDLE.has(l)).sort((a, b) => b[1] - a[1]);
   const total = rows.reduce((n, r) => n + r[1], 0);
@@ -645,7 +735,7 @@ function renderActivity() {
   const repeat = new Set();
   for (let i = 0, prev = null; i < ev.length; i++) {
     const e = ev[i];
-    if (e.k === "app") { if (prev && prev.k === "app" && prev.label === e.label) repeat.add(e); prev = e; }
+    if (e.k === "app") { if (prev && prev.k === "app" && prev.label === e.label && prev.who === e.who) repeat.add(e); prev = e; }
     else if (e.k === "off") prev = e;
   }
   for (const e of shown) {
@@ -795,18 +885,20 @@ $("bed_dim").onclick = () => change(s => s.bed_dim = s.bed_dim === false, doc.se
 $("bed-skip").onclick = () => {
   const today = localDate(new Date()), s = doc.settings;
   if (s.bed_skip && s.bed_skip >= today) change(x => x.bed_skip = null, "Skip undone");
-  else { const d = nextBed(s); change(x => x.bed_skip = d, "No bedtime " + day(d)); }
+  else { const d = nextBed(R(s)); change(x => x.bed_skip = d, "No bedtime " + day(d)); }
 };
-for (const id of ["bed_start", "bed_end"]) $(id).onchange = e => change(s => s[id] = e.target.value, "Bedtime saved");
+for (const id of ["bed_start", "bed_end"]) $(id).onchange = e => change(s => R(s)[id] = e.target.value, "Bedtime saved" + forWhom());
 for (const id of ["window_start", "window_end"]) $(id).onchange = e => change(s => s[id] = e.target.value, "Hours saved");
 // Weekend hours start as a copy of the everyday ones; switching off goes back to the same hours every day.
 $("we-free").onclick = () => change(s => s.window_weekend = s.window_weekend ? null : {start: s.window_start, end: s.window_end},
   doc.settings.window_weekend ? "Same hours every day" : "Weekend hours on");
-$("we-bed").onclick = () => change(s => s.bed_weekend = s.bed_weekend ? null : {start: s.bed_start, end: s.bed_end},
-  doc.settings.bed_weekend ? "Same bedtime every night" : "Weekend bedtime on");
+$("we-bed").onclick = () => change(s => { const b = R(s); b.bed_weekend = b.bed_weekend ? null : {start: b.bed_start, end: b.bed_end}; },
+  (R(doc.settings).bed_weekend ? "Same bedtime every night" : "Weekend bedtime on") + forWhom());
 for (const [id, key, part] of [["window_we_start", "window_weekend", "start"], ["window_we_end", "window_weekend", "end"],
                                ["bed_we_start", "bed_weekend", "start"], ["bed_we_end", "bed_weekend", "end"]]) {
-  $(id).onchange = e => change(s => s[key] = {...s[key], [part]: e.target.value}, "Weekend hours saved");
+  // Bedtime's weekend hours are the profile's; free time's are everyone's.
+  $(id).onchange = e => change(s => { const o = key === "bed_weekend" ? R(s) : s; o[key] = {...o[key], [part]: e.target.value}; },
+    "Weekend hours saved" + (key === "bed_weekend" ? forWhom() : ""));
 }
 $("look").onchange = e => change(s => s.look = e.target.value, "Theme: " + label(e.target.value));
 $("relock_minutes").onchange = e => change(s => s.relock_minutes = Number(e.target.value), "Relock: " + e.target.value + " min");

@@ -18,6 +18,8 @@ parents decide what opens when:
   PIN. Pick the input for each tile in the Parent area or on the page; a tile with none is hidden.
 - **Ask a parent:** the PIN screen sends the request to the parent page, so a parent can allow it from a phone
   without typing the PIN in front of the children.
+- **Children's profiles** (optional): each child's own app locks, bedtime hours, daily limits and screen time.
+  The TV asks "Who's watching?" when it wakes; nobody picked keeps the household's rules.
 - **A parent area** on the TV (the Parent tile, behind the PIN) and an optional **parent page** for a phone, with
   the same settings, what is on screen now, an activity log, screenshots, messages to the screen, a volume limit, a
   sleep timer and a full remote. The page is the `companion/` server, which the household runs itself, with

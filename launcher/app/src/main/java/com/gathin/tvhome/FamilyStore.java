@@ -29,14 +29,160 @@ final class FamilyStore {
             LOCKED_INPUTS = "locked_inputs", INPUTS = "inputs", LIMITS = "daily_limits", USAGE = "usage",
             USAGE_DAY = "usage_day", BED_START = "bed_start", BED_END = "bed_end", BED_ON = "bed_on", BED_SKIP = "bed_skip",
             WINDOW_WE_START = "window_we_start", WINDOW_WE_END = "window_we_end", BED_WE_START = "bed_we_start", BED_WE_END = "bed_we_end",
-            EXTRA = "limit_extra", EXTRA_DAY = "limit_extra_day", BED_DIM = "bed_dim";
+            EXTRA = "limit_extra", EXTRA_DAY = "limit_extra_day", BED_DIM = "bed_dim",
+            PROFILES = "profiles", PROFILE_NOW = "profile_now";
+    /** The settings each child's profile holds its own copy of, stored as "key@id". Everything else is shared. */
+    static final String[] PROFILE_RULES = {LIMITS, EXTRA, EXTRA_DAY, BED_START, BED_END, BED_WE_START, BED_WE_END,
+            FREE_APPS, OPEN_APPS, LOCKED_INPUTS};
+    static final int MAX_PROFILES = 6;
 
     private final Context ctx;
     private final SharedPreferences prefs;
+    /** The profile whose rules and use this store reads and writes; null for the household's. */
+    private final String scope;
 
+    /** The rules in force now: the profile of whoever is watching, or the household's when nobody picked. */
     FamilyStore(Context ctx) {
         this.ctx = ctx.getApplicationContext();
         this.prefs = this.ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        this.scope = activeIn(prefs);
+    }
+
+    private FamilyStore(Context ctx, String scope) {
+        this.ctx = ctx.getApplicationContext();
+        this.prefs = this.ctx.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        this.scope = scope;
+    }
+
+    /** One profile's rules (null for the household's), whoever is watching: for the Parent area and the page. */
+    static FamilyStore of(Context ctx, String profile) {
+        return new FamilyStore(ctx, profile);
+    }
+
+    String scope() { return scope; }
+
+    /** Where this store writes a per-profile setting or its use. */
+    private String k(String key) { return scope == null ? key : key + "@" + scope; }
+
+    /** Where it reads a per-profile rule: the profile's own copy, else the household's (a setting added later). */
+    private String rk(String key) { return scope != null && prefs.contains(k(key)) ? k(key) : key; }
+
+    // Profiles ------------------------------------------------------------------------------------------------
+
+    /** The children's profiles, id to name, in the order they were added; empty means one profile, the household. */
+    Map<String, String> profiles() { return profilesIn(prefs); }
+
+    private static Map<String, String> profilesIn(SharedPreferences prefs) {
+        Map<String, String> out = new LinkedHashMap<>();
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(prefs.getString(PROFILES, "[]"));
+            for (int i = 0; i < a.length(); i++) {
+                org.json.JSONObject o = a.getJSONObject(i);
+                out.put(o.getString("id"), o.getString("name"));
+            }
+        } catch (org.json.JSONException ignored) {
+        }
+        return out;
+    }
+
+    private static String activeIn(SharedPreferences prefs) {
+        String id = prefs.getString(PROFILE_NOW, null);
+        return id != null && profilesIn(prefs).containsKey(id) ? id : null;
+    }
+
+    /** Who is watching: a profile id, or null for nobody picked (the household's rules). */
+    String activeProfile() { return activeIn(prefs); }
+
+    String profileName(String id) { return id == null ? null : profiles().get(id); }
+
+    void setActiveProfile(String id) {
+        if (id == null || !profiles().containsKey(id)) prefs.edit().remove(PROFILE_NOW).apply();
+        else prefs.edit().putString(PROFILE_NOW, id).apply();
+    }
+
+    private void saveProfiles(Map<String, String> profiles) {
+        org.json.JSONArray a = new org.json.JSONArray();
+        try {
+            for (Map.Entry<String, String> e : profiles.entrySet()) {
+                a.put(new org.json.JSONObject().put("id", e.getKey()).put("name", e.getValue()));
+            }
+        } catch (org.json.JSONException ignored) {
+        }
+        prefs.edit().putString(PROFILES, a.toString()).apply();
+    }
+
+    static String cleanName(String name) {
+        String n = name == null ? "" : name.trim().replaceAll("\\s+", " ");
+        return n.length() > 24 ? n.substring(0, 24).trim() : n;
+    }
+
+    /**
+     * A new child's profile, starting as a copy of the household's rules so nothing loosens by adding one. Returns
+     * its id, or null when the name is empty or there are already MAX_PROFILES.
+     */
+    String addProfile(String name) {
+        return addProfile(null, name);
+    }
+
+    /** As addProfile(name), with an id from the page; an id already in use is refused. */
+    String addProfile(String id, String name) {
+        String n = cleanName(name);
+        Map<String, String> all = profiles();
+        if (n.isEmpty() || all.size() >= MAX_PROFILES || nameTaken(all, null, n)) return null;
+        if (id == null) {
+            do {
+                id = Long.toString(Math.abs(new java.util.Random().nextLong()) % 2176782336L, 36);
+            } while (all.containsKey(id));
+        } else if (all.containsKey(id) || !id.matches("[a-z0-9]{1,12}")) {
+            return null;
+        }
+        FamilyStore h = of(ctx, null);
+        String p = "@" + id;
+        LocalTime ws = h.bedWeekendStart(), we = h.bedWeekendEnd();
+        prefs.edit().putString(LIMITS + p, prefs.getString(LIMITS, ""))
+                .putString(BED_START + p, h.bedStart().toString()).putString(BED_END + p, h.bedEnd().toString())
+                .putString(BED_WE_START + p, ws == null ? "" : ws.toString())
+                .putString(BED_WE_END + p, we == null ? "" : we.toString())
+                .putStringSet(FREE_APPS + p, new HashSet<>(h.freeApps()))
+                .putStringSet(OPEN_APPS + p, new HashSet<>(h.openApps()))
+                .putStringSet(LOCKED_INPUTS + p, new HashSet<>(h.lockedInputs())).apply();
+        all.put(id, n);
+        saveProfiles(all);
+        FamilyTileActivity.syncInputTiles(ctx);
+        FamilyCompanion.localChange(ctx);
+        return id;
+    }
+
+    /** Two children can't share a name (the page and the server refuse it too), whatever the case. */
+    private static boolean nameTaken(Map<String, String> all, String except, String name) {
+        for (Map.Entry<String, String> e : all.entrySet()) {
+            if (!e.getKey().equals(except) && e.getValue().equalsIgnoreCase(name)) return true;
+        }
+        return false;
+    }
+
+    void renameProfile(String id, String name) {
+        String n = cleanName(name);
+        Map<String, String> all = profiles();
+        if (n.isEmpty() || !all.containsKey(id) || n.equals(all.get(id)) || nameTaken(all, id, n)) return;
+        all.put(id, n);
+        saveProfiles(all);
+        FamilyCompanion.localChange(ctx);
+    }
+
+    /** Removes a child's profile with its rules and its use today. Whoever was watching as them falls back to the
+     *  household's rules. */
+    void removeProfile(String id) {
+        Map<String, String> all = profiles();
+        if (all.remove(id) == null) return;
+        SharedPreferences.Editor e = prefs.edit();
+        for (String key : PROFILE_RULES) e.remove(key + "@" + id);
+        e.remove(USAGE + "@" + id).remove(USAGE_DAY + "@" + id);
+        if (id.equals(prefs.getString(PROFILE_NOW, null))) e.remove(PROFILE_NOW);
+        e.apply();
+        saveProfiles(all);
+        FamilyTileActivity.syncInputTiles(ctx);
+        FamilyCompanion.localChange(ctx);
     }
 
     // PIN -----------------------------------------------------------------------------------------------------
@@ -101,7 +247,7 @@ final class FamilyStore {
 
     /** The day the extra minutes are for, or null for none. */
     java.time.LocalDate extraDay() {
-        String d = prefs.getString(EXTRA_DAY, null);
+        String d = prefs.getString(k(EXTRA_DAY), null);
         try {
             return d == null ? null : java.time.LocalDate.parse(d);
         } catch (RuntimeException e) {
@@ -113,7 +259,7 @@ final class FamilyStore {
     Map<String, Integer> extraToday() {
         Map<String, Integer> out = new LinkedHashMap<>();
         if (!today().equals(extraDay())) return out;
-        for (Map.Entry<String, String> e : pairs(prefs.getString(EXTRA, "")).entrySet()) {
+        for (Map.Entry<String, String> e : pairs(prefs.getString(k(EXTRA), "")).entrySet()) {
             try {
                 int m = Integer.parseInt(e.getValue());
                 if (m > 0) out.put(e.getKey(), m);
@@ -126,7 +272,7 @@ final class FamilyStore {
     /** All the extra minutes as stored, with their day, for the page. */
     Map<String, Integer> extraStored() {
         Map<String, Integer> out = new LinkedHashMap<>();
-        for (Map.Entry<String, String> e : pairs(prefs.getString(EXTRA, "")).entrySet()) {
+        for (Map.Entry<String, String> e : pairs(prefs.getString(k(EXTRA), "")).entrySet()) {
             try {
                 out.put(e.getKey(), Integer.parseInt(e.getValue()));
             } catch (NumberFormatException ignored) {
@@ -140,8 +286,8 @@ final class FamilyStore {
         for (Map.Entry<String, Integer> e : minutes.entrySet()) {
             if (e.getValue() > 0) b.append(b.length() == 0 ? "" : ",").append(e.getKey()).append('=').append(e.getValue());
         }
-        if (day == null || b.length() == 0) prefs.edit().remove(EXTRA).remove(EXTRA_DAY).apply();
-        else prefs.edit().putString(EXTRA, b.toString()).putString(EXTRA_DAY, day.toString()).apply();
+        if (day == null || b.length() == 0) prefs.edit().remove(k(EXTRA)).remove(k(EXTRA_DAY)).apply();
+        else prefs.edit().putString(k(EXTRA), b.toString()).putString(k(EXTRA_DAY), day.toString()).apply();
         FamilyCompanion.localChange(ctx);
     }
 
@@ -150,7 +296,7 @@ final class FamilyStore {
     /** Minutes a day, by package; an app without one isn't listed. */
     Map<String, Integer> limits() {
         Map<String, Integer> out = new LinkedHashMap<>();
-        for (Map.Entry<String, String> e : pairs(prefs.getString(LIMITS, "")).entrySet()) {
+        for (Map.Entry<String, String> e : pairs(prefs.getString(rk(LIMITS), "")).entrySet()) {
             try {
                 int m = Integer.parseInt(e.getValue());
                 if (m > 0) out.put(e.getKey(), m);
@@ -174,15 +320,15 @@ final class FamilyStore {
             if (sb.length() > 0) sb.append(',');
             sb.append(e.getKey()).append('=').append(e.getValue());
         }
-        prefs.edit().putString(LIMITS, sb.toString()).apply();
+        prefs.edit().putString(k(LIMITS), sb.toString()).apply();
         FamilyCompanion.localChange(ctx);
     }
 
     /** Today's use in seconds by package, counted by the gatekeeper while the app is in front and the screen on. */
     Map<String, Long> usedToday() {
         Map<String, Long> out = new LinkedHashMap<>();
-        if (!today().toString().equals(prefs.getString(USAGE_DAY, ""))) return out;
-        for (Map.Entry<String, String> e : pairs(prefs.getString(USAGE, "")).entrySet()) {
+        if (!today().toString().equals(prefs.getString(k(USAGE_DAY), ""))) return out;
+        for (Map.Entry<String, String> e : pairs(prefs.getString(k(USAGE), "")).entrySet()) {
             try {
                 out.put(e.getKey(), Long.parseLong(e.getValue()));
             } catch (NumberFormatException ignored) {
@@ -201,7 +347,7 @@ final class FamilyStore {
             if (sb.length() > 0) sb.append(',');
             sb.append(e.getKey()).append('=').append(e.getValue());
         }
-        prefs.edit().putString(USAGE_DAY, today().toString()).putString(USAGE, sb.toString()).apply();
+        prefs.edit().putString(k(USAGE_DAY), today().toString()).putString(k(USAGE), sb.toString()).apply();
     }
 
     java.time.LocalDate today() {
@@ -217,12 +363,12 @@ final class FamilyStore {
     // Bedtime -------------------------------------------------------------------------------------------------
 
     /** Bedtime's hours; a start equal to the end means none set. */
-    LocalTime bedStart() { return time(BED_START, R.string.family_bed_start); }
+    LocalTime bedStart() { return time(rk(BED_START), R.string.family_bed_start); }
 
-    LocalTime bedEnd() { return time(BED_END, R.string.family_bed_end); }
+    LocalTime bedEnd() { return time(rk(BED_END), R.string.family_bed_end); }
 
     void setBedtime(LocalTime start, LocalTime end) {
-        prefs.edit().putString(BED_START, start.toString()).putString(BED_END, end.toString()).apply();
+        prefs.edit().putString(k(BED_START), start.toString()).putString(k(BED_END), end.toString()).apply();
         FamilyCompanion.localChange(ctx);
     }
 
@@ -254,16 +400,16 @@ final class FamilyStore {
     /** Every night, with other hours on Friday and Saturday nights if the parent set them. */
     FamilyPolicy.Window bedtime() {
         return new FamilyPolicy.Window(bedStart(), bedEnd(), zone(), EnumSet.allOf(DayOfWeek.class), bedOn(), bedSkip())
-                .withAlt(optTime(BED_WE_START), optTime(BED_WE_END), FamilyPolicy.WEEKEND_NIGHTS);
+                .withAlt(bedWeekendStart(), bedWeekendEnd(), FamilyPolicy.WEEKEND_NIGHTS);
     }
 
     /** Friday and Saturday nights' bedtime, or null for the same as every night. */
-    LocalTime bedWeekendStart() { return pairOrNull(BED_WE_START, BED_WE_END)[0]; }
+    LocalTime bedWeekendStart() { return pairOrNull(rk(BED_WE_START), rk(BED_WE_END))[0]; }
 
-    LocalTime bedWeekendEnd() { return pairOrNull(BED_WE_START, BED_WE_END)[1]; }
+    LocalTime bedWeekendEnd() { return pairOrNull(rk(BED_WE_START), rk(BED_WE_END))[1]; }
 
     void setBedWeekend(LocalTime start, LocalTime end) {
-        putPair(BED_WE_START, BED_WE_END, start, end);
+        putPair(k(BED_WE_START), k(BED_WE_END), start, end);
     }
 
     /** Saturday and Sunday's free time, or null for the same as other days. */
@@ -290,7 +436,11 @@ final class FamilyStore {
     }
 
     private void putPair(String a, String b, LocalTime start, LocalTime end) {
-        if (start == null || end == null) prefs.edit().remove(a).remove(b).apply();
+        // A profile keeps "" for "same hours every night", so it doesn't fall back to the household's weekend hours.
+        if (start == null || end == null) {
+            if (a.contains("@")) prefs.edit().putString(a, "").putString(b, "").apply();
+            else prefs.edit().remove(a).remove(b).apply();
+        }
         else prefs.edit().putString(a, start.toString()).putString(b, end.toString()).apply();
         FamilyCompanion.localChange(ctx);
     }
@@ -337,18 +487,18 @@ final class FamilyStore {
     }
 
     Set<String> freeApps() {
-        return prefs.getStringSet(FREE_APPS,
+        return prefs.getStringSet(rk(FREE_APPS),
                 new HashSet<>(Arrays.asList(ctx.getResources().getStringArray(R.array.family_free_apps))));
     }
 
-    void setFreeApps(Set<String> apps) { prefs.edit().putStringSet(FREE_APPS, new HashSet<>(apps)).apply(); FamilyCompanion.localChange(ctx); }
+    void setFreeApps(Set<String> apps) { prefs.edit().putStringSet(k(FREE_APPS), new HashSet<>(apps)).apply(); FamilyCompanion.localChange(ctx); }
 
     /**
      * Apps the parent made open at all times. Kept apart from alwaysOpen(), which the gatekeeper treats as
      * overlays that don't start a visit: one of these is an ordinary visit that never needs the PIN.
      */
     Set<String> openApps() {
-        return prefs.getStringSet(OPEN_APPS,
+        return prefs.getStringSet(rk(OPEN_APPS),
                 new HashSet<>(Arrays.asList(ctx.getResources().getStringArray(R.array.family_open_apps))));
     }
 
@@ -359,7 +509,7 @@ final class FamilyStore {
         open.remove(pkg);
         if (access == ACCESS_FREE_TIME) free.add(pkg);
         if (access == ACCESS_OPEN) open.add(pkg);
-        prefs.edit().putStringSet(FREE_APPS, free).putStringSet(OPEN_APPS, open).apply();
+        prefs.edit().putStringSet(k(FREE_APPS), free).putStringSet(k(OPEN_APPS), open).apply();
         FamilyCompanion.localChange(ctx);
     }
 
@@ -482,14 +632,14 @@ final class FamilyStore {
     }
 
     Set<String> lockedInputs() {
-        return prefs.getStringSet(LOCKED_INPUTS,
+        return prefs.getStringSet(rk(LOCKED_INPUTS),
                 new HashSet<>(Arrays.asList(ctx.getResources().getStringArray(R.array.family_locked_inputs))));
     }
 
     void setInputLocked(String key, boolean locked) {
         Set<String> s = new HashSet<>(lockedInputs());
         if (locked) s.add(key); else s.remove(key);
-        prefs.edit().putStringSet(LOCKED_INPUTS, s).apply();
+        prefs.edit().putStringSet(k(LOCKED_INPUTS), s).apply();
         FamilyCompanion.localChange(ctx);
     }
 

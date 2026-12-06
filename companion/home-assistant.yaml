@@ -6,7 +6,7 @@
 # 3. Replace https://tv.example.com with your server's address in both places below. Behind a login proxy
 #    (Authelia and the like), let /ha/ through to the server as you do /tv/; the server checks the token itself.
 #
-# What you get: sensors for the app on screen, the title and today's screen time; on/off sensors for the screen,
+# What you get: sensors for the app on screen, the title, today's screen time and the child watching; on/off sensors for the screen,
 # Lock now, bedtime, free time and the connection; a Lock switch; and rest_command.family_tv for automations:
 #   action: lock | unlock | free_time (with minutes: 1-720) | end_free_time | message (with text: ...)
 
@@ -29,6 +29,10 @@ rest:
         unit_of_measurement: "min"
         device_class: duration
         icon: mdi:timer-sand
+      - name: "Family TV watching"
+        unique_id: family_tv_watching
+        value_template: "{{ value_json.watching or 'Everyone' }}"
+        icon: mdi:account-child
       - name: "Family TV asking"
         unique_id: family_tv_asking
         value_template: "{{ value_json.asking or 'No' }}"
