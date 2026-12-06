@@ -1,0 +1,4 @@
+# Home Assistant add-on repository: Settings > Add-ons > Add-on store > ⋮ > Repositories, then this repo's URL.
+name: Family Home TV
+url: https://github.com/tylerhardy/family-home-tv
+maintainer: Family Home TV

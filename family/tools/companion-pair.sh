@@ -13,7 +13,7 @@ cd "$(dirname "$0")/../.."
 case "$TV_HOST" in *:*) ;; *) TV_HOST=$TV_HOST:5555 ;; esac
 export TV_HOST
 URL=$1 TOKEN_FILE=$2
-[ -s "$TOKEN_FILE" ] || { echo "no token in $TOKEN_FILE (docs/services/tv-companion.md says how to make one)" >&2; exit 2; }
+[ -s "$TOKEN_FILE" ] || { echo "no token in $TOKEN_FILE (companion/README.md says how to make one)" >&2; exit 2; }
 TMP=$(mktemp)
 trap 'rm -f "$TMP"' EXIT
 python3 - "$URL" "$TOKEN_FILE" > "$TMP" <<'PY'

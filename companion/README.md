@@ -73,6 +73,9 @@ message to the screen). Its comments have the three setup steps. Tested against 
   log as "by Home Assistant".
 - Bedtime and free time in `/ha/state` follow the hours as the server sees them, in its own time zone.
 
+**As a Home Assistant add-on:** add this repository under Settings, Add-ons, Add-on store, Repositories, and
+install "Family Home TV parent page". Its documentation tab has the steps; it makes both tokens for you.
+
 ## Files
 
 - `server.py`: the server. Its docstring describes every route.

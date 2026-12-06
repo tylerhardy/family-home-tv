@@ -65,7 +65,11 @@ Parent area or the page, and a value changed there survives updates.
 
 ## Install
 
-On the TV: enable Developer options and Network debugging (ADB). Then, from this repo:
+New to ADB? `family/tools/guided-setup.sh` asks for what it needs, checks the connection, downloads the signed
+release if you have no build of your own (checked against its SHA256SUMS), and runs the steps below. On a set
+without a tested debloat list it installs the launcher and its services only.
+
+Otherwise, on the TV: enable Developer options and Network debugging (ADB). Then, from this repo:
 
 ```sh
 TV_HOST=<tv ip> family/tools/setup.sh
@@ -86,7 +90,10 @@ Parent tile.
 
 See `companion/README.md`: run the server, set the parent password, then hand the TV its address and token with
 `TV_HOST=<tv ip> family/tools/companion-pair.sh <server url> <token file>`. Behind Authelia or similar, set
-`TRUST_PROXY_AUTH=1` and let the proxy do the login.
+`TRUST_PROXY_AUTH=1` and let the proxy do the login. With Home Assistant, the add-on in `home-assistant/` runs the
+page for you: add this repo under Settings, Add-ons, Add-on store, Repositories.
+
+The page's TV tab saves the rules to a file and loads them back, for a new TV or after a reset.
 
 ## Turning it off
 

@@ -10,6 +10,7 @@
 # family/README.md).
 #
 # Usage: TV_HOST=<tv ip> family/tools/setup.sh [app-release.apk]
+#   SKIP_DEBLOAT=1 leaves out step 3, for a set without a tested list (guided-setup.sh sets it).
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 [ -n "${TV_HOST:-}" ] || { echo "TV_HOST is not set" >&2; exit 2; }
@@ -31,15 +32,20 @@ for svc in $APP/.FamilyGuardService $APP/.HomeKeyService; do case \":\$s:\" in *
 settings put secure enabled_accessibility_services \"\$s\"; settings put secure accessibility_enabled 1
 settings get secure enabled_accessibility_services"
 
-echo "== 3. debloat and Home"
-TV_HOST=${TV_HOST%:5555} tools/disable.sh family/lists/85qm7k-debloat.txt
-# On Ethernet with Wi-Fi off, disable.sh can't see who owns the saved networks and keeps setupwraith (and so
-# launcherx); its documented answer for an Ethernet TV is FORCE_SETUPWRAITH=1 (found in the 2026-12-04 round trip).
-if [ "$("$PY" -I tools/tv.py 'settings get global wifi_on' | tr -d '\r\n ')" = 0 ]; then
-  echo "Wi-Fi is off (Ethernet): FORCE_SETUPWRAITH=1 for the Home list"
-  FORCE_SETUPWRAITH=1 TV_HOST=${TV_HOST%:5555} tools/disable.sh family/lists/85qm7k-home.txt
+if [ -n "${SKIP_DEBLOAT:-}" ]; then
+  echo "== 3. debloat skipped (SKIP_DEBLOAT): no tested list for this set"
 else
-  TV_HOST=${TV_HOST%:5555} tools/disable.sh family/lists/85qm7k-home.txt
+  echo "== 3. debloat and Home"
+  TV_HOST=${TV_HOST%:5555} tools/disable.sh family/lists/85qm7k-debloat.txt
+  # On Ethernet with Wi-Fi off, disable.sh can't see who owns the saved networks and keeps setupwraith (and so
+  # launcherx); its documented answer for an Ethernet TV is FORCE_SETUPWRAITH=1 (found in the 2026-12-04 round trip).
+  if [ "$("$PY" -I tools/tv.py 'settings get global wifi_on' | tr -d '\r\n ')" = 0 ]; then
+    echo "Wi-Fi is off (Ethernet): FORCE_SETUPWRAITH=1 for the Home list"
+    FORCE_SETUPWRAITH=1 TV_HOST=${TV_HOST%:5555} tools/disable.sh family/lists/85qm7k-home.txt
+  else
+    TV_HOST=${TV_HOST%:5555} tools/disable.sh family/lists/85qm7k-home.txt
+  fi
+
 fi
 
 echo "== 4. check"

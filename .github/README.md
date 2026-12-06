@@ -33,7 +33,7 @@
   without typing the PIN in front of them. Alerts arrive through [ntfy](https://ntfy.sh) or Discord, with a
   weekly summary of screen time on Sunday evenings.
 - **Home Assistant** (optional): sensors for what is on and today's screen time, a Lock switch, and free time or a
-  message to the screen from an automation.
+  message to the screen from an automation. The parent page also installs as a Home Assistant add-on.
 - **A parent page for your phone** (optional, self-hosted): what is on now, the rules, a week of screen time,
   messages to the screen, a volume limit, a sleep timer and a full remote.
 
@@ -61,7 +61,7 @@ another single sign-on proxy.
 ## Get started
 
 1. **Turn on Developer options and Network debugging (ADB) on the TV.**
-2. **Install** with `family/tools/setup.sh`: it installs the launcher, turns on its services, turns off the TV's ad
+2. **Install** with `family/tools/guided-setup.sh`, which walks you through it, or `family/tools/setup.sh`: it installs the launcher, turns on its services, turns off the TV's ad
    home screen and reads it all back. Use the signed APK from [Releases](https://github.com/tylerhardy/family-home-tv/releases)
    or build your own. The [install guide](https://github.com/tylerhardy/family-home-tv/blob/main/family/README.md) has the details.
 3. **Open the Parent tile** and set the PIN. Pick the apps, the hours and the input tiles there, or on the page.

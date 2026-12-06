@@ -292,6 +292,14 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px s
       <select id="relock_minutes"><option>5</option><option>15</option><option>30</option><option>60</option><option>120</option><option>240</option></select></div>
   </section>
 
+  <section data-tab="tv" aria-labelledby="h-backup">
+    <h2 id="h-backup">Back up the rules</h2>
+    <div class="sub">Save the rules to a file, and load them onto a new TV or after a reset. The PIN isn't in the file.</div>
+    <div class="row"><button id="rules-save">Save to a file</button>
+      <button id="rules-load-btn">Load from a file</button>
+      <input type="file" id="rules-load" accept="application/json,.json" hidden></div>
+  </section>
+
   <section data-tab="tv" aria-labelledby="h-conn">
     <h2 id="h-conn">Connection</h2>
     <div class="row"><span>TV last checked in</span><span class="sub" id="conn-seen"></span></div>
@@ -685,6 +693,26 @@ async function change(edit, msg) {
   if (!r.ok) { const e = await r.json().catch(() => ({})); return toast("Not saved: " + (e.error || r.status)); }
   doc.rev = (await r.json()).rev; doc.settings = settings; render(); applyTabVisibility(); toast(msg + " · on the TV in a few seconds");
 }
+
+// Rules backup: what a parent set, without the moment's state (Lock now, Free time now, a skip, today's extras).
+const RULES_KIND = "family-home-tv-rules", MOMENT = ["locked", "bonus_until", "sleep_at", "window_skip", "bed_skip", "limit_extra"];
+$("rules-save").onclick = () => {
+  const settings = structuredClone(doc.settings); for (const k of MOMENT) delete settings[k];
+  const blob = new Blob([JSON.stringify({kind: RULES_KIND, version: 1, saved: new Date().toISOString(), settings}, null, 2)],
+    {type: "application/json"});
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = "family-tv-rules-" + localDate(new Date()) + ".json"; a.click(); URL.revokeObjectURL(a.href);
+  toast("Rules saved");
+};
+$("rules-load-btn").onclick = () => $("rules-load").click();
+$("rules-load").onchange = async e => {
+  const f = e.target.files[0]; e.target.value = ""; if (!f) return;
+  let file;
+  try { file = JSON.parse(await f.text()); } catch (_) { return toast("That file isn't a rules backup"); }
+  if (!file || file.kind !== RULES_KIND || typeof file.settings !== "object") return toast("That file isn't a rules backup");
+  if (!confirm("Replace the TV's rules with the ones saved " + (file.saved ? day(file.saved.slice(0, 10)) : "in the file") + "?")) return;
+  change(s => { for (const [k, v] of Object.entries(file.settings)) if (!MOMENT.includes(k) && k in s) s[k] = v; }, "Rules loaded");
+};
 
 async function answer(a) {
   const ask = doc.ask; if (!ask) return;
