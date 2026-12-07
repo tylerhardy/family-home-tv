@@ -21,8 +21,8 @@ parents decide what opens when:
 - **Children's profiles** (optional): each child's own app locks, bedtime hours, daily limits and screen time.
   The TV asks "Who's watching?" when it wakes; nobody picked keeps the household's rules.
 - **A parent area** on the TV (the Parent tile, behind the PIN) and an optional **companion app** for a phone, with
-  the same settings, what is on screen now, an activity log, screenshots, messages to the screen, a volume limit, a
-  sleep timer and a full remote. The companion app is the `companion/` server, which the household runs itself, with
+  the same settings, what is on screen now, an activity log, screenshots, messages to the screen, a volume limit (all day or by time of
+  day), a sleep timer and a full remote. The companion app is the `companion/` server, which the household runs itself, with
   optional phone alerts (ntfy or Discord), a weekly summary and Home Assistant.
 
 Wrong PINs lock the pad for 1, 2, 4, then 5 minutes. An app unlocked with the PIN stays unlocked through a short

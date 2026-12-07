@@ -38,7 +38,7 @@
 - **Home Assistant** (optional): sensors for what is on and today's screen time, a Lock switch, and free time or a
   message to the screen from an automation. The companion app also installs as a Home Assistant add-on.
 - **A companion app for your phone** (optional, self-hosted): what is on now, the rules, a week of screen time,
-  messages to the screen, a volume limit, a sleep timer and a full remote.
+  messages to the screen, a volume limit that can change by time of day, a sleep timer and a full remote.
 - **TV health.** The Parent area lists what keeps the rules working (the PIN gatekeeper, the Home button, show
   titles) and turns a part back on with Fix; the companion app shows the same and alerts when one goes off.
 - **Updates from the TV.** Parent area, This TV, Check for updates, then Install on the TV's own prompt. The update
@@ -60,10 +60,17 @@ except the remote.
   </tr>
   <tr>
     <td><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/tv/who.jpg" alt="Who's watching: a card with a picture for each child, and Everyone for the household's rules"></td>
-    <td><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/tv/parent.jpg" alt="The Parent area: Lock TV now, free time, children, app locks, free-time hours, with a note on the selected row"></td>
+    <td><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/tv/parent.jpg" alt="The Parent area: Lock TV now, free time now, children, app locks, free-time hours and bedtime, with a note on the selected row"></td>
   </tr>
   <tr>
     <td align="center">Who's watching, with each child's own rules</td><td align="center">The Parent area, behind the PIN</td>
+  </tr>
+  <tr>
+    <td><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/tv/banner.jpg" alt="A message from the companion app, shown as a banner over Home: Dinner in 10 minutes. Time to find a stopping point!"></td>
+    <td></td>
+  </tr>
+  <tr>
+    <td align="center">A message from the phone, over whatever is on</td><td></td>
   </tr>
 </table>
 

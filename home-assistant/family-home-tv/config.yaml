@@ -1,5 +1,5 @@
 name: Family Home TV companion app
-version: "1.3.4"
+version: "1.3.6"
 slug: family_home_tv
 description: The companion app for the Family Home TV launcher, run as a Home Assistant add-on.
 url: https://github.com/tylerhardy/family-home-tv/tree/main/companion

@@ -61,6 +61,12 @@ details.more > summary { cursor: pointer; padding: 10px 0; color: var(--mut); }
 .add-row select { flex: 1; min-width: 0; }
 .chips button[aria-pressed=true] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .times { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; }   /* From and To each on a line: two time boxes do not fit 390 px */
+.volstep { display: grid; grid-template-columns: minmax(0, 1fr) 4.6em auto; gap: 6px; align-items: center; margin: 10px 0 14px; }
+/* iOS Safari sizes a time box by its text and ignores width unless the native look is off: it ran under the limit (2026-12-07). */
+.volstep input[type=time] { -webkit-appearance: none; appearance: none; display: block; box-sizing: border-box; }
+.volstep input, .volstep select { min-width: 0; width: 100%; max-width: 100%; }
+.volstep .volset { grid-column: 1 / -1; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.volstep button { padding-left: 10px; padding-right: 10px; }
 .extra { display: inline-flex; gap: 6px; margin-top: 6px; }
 .extra button { padding: 4px 10px; min-height: 32px; }
 #toast { position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 3; max-width: calc(100% - 32px); }
@@ -289,6 +295,9 @@ button.week-row { width: 100%; min-height: 0; background: none; border: 0; borde
     <h2 id="h-volmax">Volume limit</h2>
     <div class="row"><label for="volume_max">Highest volume, from the remote too</label>
       <select id="volume_max"><option value="">No limit</option><option>20</option><option>30</option><option>40</option><option>50</option><option>60</option><option>70</option><option>80</option></select></div>
+    <div id="volsteps"></div>
+    <div class="sub" id="volsteps-now" hidden></div>
+    <div class="chips" style="margin-top:8px"><button id="volsteps-add">Change it by time of day</button></div>
   </section>
 
   <!-- Activity -->
@@ -391,7 +400,7 @@ const OWN = new Set(["Home", "PIN screen", "Parent area"]);
 // Lines a parent acts on or wants to know; the rest (each app opened, titles, screen off) under Everything.
 const HEALTH = { gate: "PIN gatekeeper", homekey: "Home button", media: "Show titles", perm: "Self-repair permission",
   home: "Home screen", pin: "Parent PIN" };
-const IMPORTANT = new Set(["asked", "allow", "deny", "unlock", "parent", "lockout", "lock", "free", "msg", "cmd", "sleep", "volmax", "who", "remote", "pin", "health", "update"]);
+const IMPORTANT = new Set(["asked", "allow", "deny", "unlock", "parent", "lockout", "lock", "free", "msg", "cmd", "sleep", "volmax", "volsteps", "who", "remote", "pin", "health", "update"]);
 
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2500); }
 function localDate(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
@@ -635,6 +644,60 @@ $("kid-remove").onclick = () => {
 };
 $("who-now").onchange = e => command("profile", e.target.value);
 
+// Volume limit by time of day: each step lasts until the next, and the last one runs past midnight to the first.
+const hmLabel = v => { const [h, m] = v.split(":").map(Number), d = new Date(); d.setHours(h, m, 0, 0); return clock(d); };
+function volStepNow(steps, d = new Date()) {
+  if (!steps || !steps.length) return null;
+  const now = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  let i = steps.length - 1;
+  steps.forEach((x, j) => { if (x.from <= now) i = j; });
+  return { step: steps[i], next: steps[(i + 1) % steps.length] };
+}
+const volCap = s => { const n = volStepNow(s.volume_steps); return n ? n.step.max : s.volume_max; };
+// The server sorts too, but the page keeps its own copy after a save.
+const sortSteps = t => t.volume_steps.sort((a, b) => a.from < b.from ? -1 : a.from > b.from ? 1 : 0);
+const VOL_LEVELS = [10, 20, 30, 40, 45, 50, 55, 60, 65, 70, 80, 90, 100];
+function renderVolSteps(s) {
+  const steps = s.volume_steps || [], box = $("volsteps");
+  $("volume_max").closest(".row").hidden = steps.length > 0;
+  $("volsteps-add").textContent = steps.length ? "+ Add a time" : "Change it by time of day";
+  $("volsteps-add").hidden = steps.length >= 6;
+  const n = volStepNow(steps);
+  $("volsteps-now").hidden = !n;
+  if (n) $("volsteps-now").textContent = "Now: limit " + n.step.max + ", until " + hmLabel(n.next.from) + ". A lower limit turns the volume down; a higher one only lets it go higher, unless its switch is on, which turns the volume to it at that time (or when the TV next turns on).";
+  if (box.contains(document.activeElement) && document.activeElement.tagName === "INPUT") return;   // mid-typing a time
+  const head = document.createElement("div"); head.className = "sub"; head.textContent = "From this time, the highest volume until the next:";
+  box.replaceChildren(...(steps.length ? [head] : []), ...steps.map((x, i) => {
+    const row = document.createElement("div"); row.className = "volstep";
+    const at = document.createElement("input"); at.type = "time"; at.step = 900; at.value = x.from; at.setAttribute("aria-label", "From");
+    at.onchange = () => { at.blur(); if (at.value) change(t => { t.volume_steps[i].from = at.value; sortSteps(t); }, "Volume from " + hmLabel(at.value) + ": " + x.max); };
+    const lv = document.createElement("select"); lv.setAttribute("aria-label", "Limit from " + hmLabel(x.from));
+    const levels = VOL_LEVELS.includes(x.max) ? VOL_LEVELS : [...VOL_LEVELS, x.max].sort((a, b) => a - b);
+    lv.replaceChildren(...levels.map(v => new Option(String(v), String(v), false, v === x.max)));
+    lv.onchange = () => change(t => t.volume_steps[i].max = Number(lv.value), "Volume from " + hmLabel(x.from) + ": " + lv.value);
+    const del = document.createElement("button"); del.textContent = "Remove"; del.setAttribute("aria-label", "Remove the step from " + hmLabel(x.from));
+    // One step left is just a limit all day, so it goes back to the plain setting.
+    del.onclick = () => change(t => { t.volume_steps.splice(i, 1); if (t.volume_steps.length === 1) { t.volume_max = t.volume_steps[0].max; t.volume_steps = []; } },
+      "Step removed");
+    const set = document.createElement("div"); set.className = "volset";
+    const sl = document.createElement("span"); sl.id = "volset-" + i; sl.textContent = "Turn the volume to " + x.max + " at " + hmLabel(x.from);
+    const sw = document.createElement("button"); sw.className = "switch"; sw.setAttribute("role", "switch");
+    sw.setAttribute("aria-checked", String(!!x.set)); sw.setAttribute("aria-labelledby", sl.id);
+    sw.onclick = () => change(t => { if (x.set) delete t.volume_steps[i].set; else t.volume_steps[i].set = true; },
+      x.set ? "Only a limit from " + hmLabel(x.from) : "Volume turns to " + x.max + " at " + hmLabel(x.from));
+    set.append(sl, sw);
+    row.append(at, lv, del, set); return row;
+  }));
+}
+$("volsteps-add").onclick = () => change(t => {
+  const steps = t.volume_steps || [], base = t.volume_max || 50;
+  if (!steps.length) { t.volume_steps = [{ from: "06:00", max: base }, { from: "17:00", max: Math.min(100, base + 10) }]; return; }
+  const used = new Set(steps.map(x => x.from)); let h = 12;
+  while (used.has(String(h).padStart(2, "0") + ":00")) h = (h + 1) % 24;
+  t.volume_steps = [...steps, { from: String(h).padStart(2, "0") + ":00", max: steps[steps.length - 1].max }];
+  sortSteps(t);
+}, "Volume by time of day");
+
 function render() {
   const s = doc.settings, tv = doc.tv;
   renderStatus(); renderSnap(); renderRemote();
@@ -694,10 +757,11 @@ function render() {
   if (document.activeElement !== $("look")) $("look").replaceChildren(...looks.map(l => new Option(label(l), l, false, l === s.look)));
   $("relock_minutes").value = String(s.relock_minutes);
   $("volume_max").value = s.volume_max ? String(s.volume_max) : "";
+  renderVolSteps(s);
   const st = doc.status, live = st && !st.stale && st.screen;
   if (st && st.volume !== null && st.volume !== undefined && document.activeElement !== $("vol") && !volDragging) $("vol").value = st.volume;
-  $("vol-now").textContent = st && st.volume !== null && st.volume !== undefined ? (st.muted ? "muted" : st.volume) + (s.volume_max ? " · limit " + s.volume_max : "") : "";
-  $("vol").max = s.volume_max || 100;
+  $("vol-now").textContent = st && st.volume !== null && st.volume !== undefined ? (st.muted ? "muted" : st.volume) + (volCap(s) ? " · limit " + volCap(s) : "") : "";
+  $("vol").max = volCap(s) || 100;
   const inputs = tv.inputs || [];
   if (document.activeElement !== $("input")) {
     const cur = $("input").value;
@@ -782,6 +846,7 @@ function logText(e) {
     case "health": return e.off ? "TV health: off now: " + e.off.map(x => HEALTH[x] || x).join(", ")
       : "TV health: back on: " + (e.on || []).map(x => HEALTH[x] || x).join(", ");
     case "update": return e.done ? "TV updated to " + e.done : "TV update to " + e.asked + " asked" + who;
+    case "volsteps": return (e.steps && e.steps.length ? "Volume by time of day: " + e.steps.map(x => "from " + hmLabel(x.from) + " " + x.max + (x.set ? " (set)" : "")).join(", ") : "Volume by time of day removed") + who;
     case "volmax": return (e.v ? "Volume limit " + e.v : "Volume limit removed") + who;
     default: return e.k;
   }

@@ -177,6 +177,32 @@ class TrustProxyUsed(Base):
         state = json.loads(self.req("GET", "/api/state").data)
         self.assertEqual(state["status"]["used"], {"org.example.kids": 23})
 
+    def test_volume_by_time_of_day(self):
+        tv = {"Authorization": "Bearer tv-secret", "Content-Type": "application/json"}
+        js = {"Content-Type": "application/json"}
+        doc = json.loads(self.req("GET", "/api/state").data)
+        st = dict(doc["settings"], volume_max=50,
+                  volume_steps=[{"from": "17:00", "max": 60}, {"from": "06:00", "max": 50}])
+        self.assertEqual(self.req("PUT", "/api/settings", json.dumps({"rev": doc["rev"], "settings": st}), js).status, 200)
+        doc = json.loads(self.req("GET", "/api/state").data)
+        self.assertEqual(doc["settings"]["volume_steps"], [{"from": "06:00", "max": 50}, {"from": "17:00", "max": 60}])
+        # A launcher before 1.3.5 pushes its settings without the schedule: it stays.
+        old = {k: v for k, v in doc["settings"].items() if k != "volume_steps"}
+        self.assertEqual(self.req("PUT", "/tv/settings", json.dumps({"settings": old}), tv).status, 200)
+        self.assertEqual(len(json.loads(self.req("GET", "/api/state").data)["settings"]["volume_steps"]), 2)
+        log = json.loads(self.req("GET", "/api/activity").data)["events"]
+        self.assertEqual([e["k"] for e in log if e["k"] == "volsteps"], ["volsteps"])
+        for bad in ([{"from": "6:00", "max": 50}], [{"from": "06:00", "max": 0}], [{"from": "06:00", "max": 50}] * 2,
+                    [{"from": f"0{i}:00", "max": 50} for i in range(7)], {"from": "06:00"},
+                    [{"from": "06:00", "max": 50, "set": "yes"}]):
+            with self.assertRaises(ValueError):
+                server.validate({"volume_steps": bad})
+        self.assertEqual(server.validate({})["volume_steps"], [])
+        # "set" is kept only when true, so a schedule without it reads the same as before.
+        self.assertEqual(server.validate({"volume_steps": [{"from": "17:00", "max": 60, "set": True},
+                                                           {"from": "06:00", "max": 50, "set": False}]})["volume_steps"],
+                         [{"from": "06:00", "max": 50}, {"from": "17:00", "max": 60, "set": True}])
+
     def test_versions_the_tv_and_the_page(self):
         self.addCleanup(setattr, server.Handler, "status", None)
         self.addCleanup(setattr, server.Handler, "update_dir", None)

@@ -76,7 +76,7 @@ import atvremote
 HERE = Path(__file__).resolve().parent
 VERSION_NAME = re.compile(r"^[0-9][0-9A-Za-z.+-]{0,39}$")
 # This page's own version, shown on its TV tab. A release bumps it with the add-on's (tests check they match).
-PAGE_VERSION = "1.3.4"
+PAGE_VERSION = "1.3.6"
 FIRST_REMOTE_UPDATE = 110302   # the first launcher that knows the update command
 PKG = re.compile(r"^[A-Za-z0-9_.]{1,200}(/[A-Za-z0-9_.$]{1,200})?$")
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -101,6 +101,8 @@ DEFAULTS = {
     "bonus_until": None,          # Free time now: an ISO instant it ends at, or null
     "locked": False,              # Lock now: everything asks for the PIN
     "volume_max": None,           # 1..100: the TV pulls the volume back to this; null for no limit
+    "volume_steps": [],           # [{"from": HH:MM, "max": 1..100, "set": true?}]: the limit by time of day, each until the next
+                                  # (round past midnight); empty for volume_max all day
     "sleep_at": None,             # sleep timer: an ISO instant the TV turns itself off at, or null
     "inputs": None,               # input tiles: {tile: {"input": the TV's input id suffix or null, "pin": bool}};
                                   # null until the TV sends them
@@ -428,6 +430,8 @@ def settings_events(old, new, by, activity):
         activity.add("sleep", at=None, until=new.get("sleep_at"), by=by)
     if old.get("volume_max") != new.get("volume_max"):
         activity.add("volmax", v=new.get("volume_max"), by=by)
+    if (old.get("volume_steps") or []) != (new.get("volume_steps") or []):
+        activity.add("volsteps", steps=new.get("volume_steps") or [], by=by)
 
 
 def now():
@@ -642,6 +646,31 @@ def _pair(h, where):
     return {"start": h["start"], "end": h["end"]}
 
 
+VOLUME_STEPS_MAX = 6
+
+
+def _volume_steps(steps):
+    """The volume limit by time of day: at most six steps, each from a distinct HH:MM, sorted by time. A step with
+    "set": true also turns the volume to its limit when it starts (or when the TV next wakes during it)."""
+    if steps is None:
+        return []
+    if not isinstance(steps, list) or len(steps) > VOLUME_STEPS_MAX:
+        raise ValueError(f"volume_steps must be a list of at most {VOLUME_STEPS_MAX}")
+    out = {}
+    for i, st in enumerate(steps):
+        if not isinstance(st, dict):
+            raise ValueError(f"volume_steps[{i}] must be {{\"from\": HH:MM, \"max\": 1 to 100}}")
+        frm, mx = _hhmm(st.get("from"), f"volume_steps[{i}].from"), st.get("max")
+        if not isinstance(mx, int) or isinstance(mx, bool) or not 1 <= mx <= 100:
+            raise ValueError(f"volume_steps[{i}].max must be 1 to 100")
+        if frm in out:
+            raise ValueError(f"volume_steps has {frm} twice")
+        if not isinstance(st.get("set", False), bool):
+            raise ValueError(f"volume_steps[{i}].set must be true or false")
+        out[frm] = {"from": frm, "max": mx} | ({"set": True} if st.get("set") else {})
+    return [out[k] for k in sorted(out)]
+
+
 def _extra(x, where="limit_extra"):
     if x is None:
         return None
@@ -734,6 +763,7 @@ def validate(s):
     if vm is not None and (not isinstance(vm, int) or not 1 <= vm <= 100):
         raise ValueError("volume_max must be 1 to 100, or null")
     out["volume_max"] = vm
+    out["volume_steps"] = _volume_steps(s.get("volume_steps"))
     sleep = s.get("sleep_at")
     if sleep is not None:
         try:
@@ -1427,7 +1457,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not self.tv_ok():
                     return self.send(401, {"error": "token"})
                 with LOCK:
-                    rev = self.store.put_settings(data.get("settings"), "tv", self.activity)
+                    sent = data.get("settings")
+                    if isinstance(sent, dict) and "volume_steps" not in sent:
+                        # A launcher before 1.3.5 doesn't know the schedule; its push mustn't wipe it.
+                        sent = dict(sent, volume_steps=self.store.doc["settings"].get("volume_steps") or [])
+                    rev = self.store.put_settings(sent, "tv", self.activity)
                     self.store.doc["tv"]["rev"] = rev
                     self.store.save()
                 return self.send(200, {"rev": rev})

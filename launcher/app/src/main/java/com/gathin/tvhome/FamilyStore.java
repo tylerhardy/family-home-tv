@@ -491,8 +491,54 @@ final class FamilyStore {
     /** When a free time started on the spot ends (epoch ms); 0 or past for none. */
     long bonusUntil() { return prefs.getLong(BONUS_UNTIL, 0); }
 
-    /** The volume limit the gatekeeper holds the TV to, 1..100, or 0 for none (set from the companion page). */
-    int volumeMax() { return prefs.getInt("volume_max", 0); }
+    /** The volume limit the gatekeeper holds the TV to now, 1..100, or 0 for none: the step in force, else the plain limit. */
+    int volumeMax() { return FamilyPolicy.volumeCap(volumeBase(), volumeSteps(), LocalTime.now(zone())); }
+
+    /** The plain volume limit (set from the companion page), used when there are no steps by time of day. */
+    int volumeBase() { return prefs.getInt("volume_max", 0); }
+
+    /** The volume steps by time of day as the page sent them: [{"from": "HH:MM", "max": n}], sorted. */
+    String volumeStepsJson() { return prefs.getString("volume_steps", "[]"); }
+
+    void setVolumeStepsJson(String json) {
+        prefs.edit().putString("volume_steps", json == null ? "[]" : json).apply();
+        FamilyCompanion.localChange(ctx);
+    }
+
+    /**
+     * The level to turn the volume to now, or 0: once each time a step with "set" starts, or at the first call
+     * during it (the screen was off when it started). The first call ever only notes the step, so an update or a
+     * new schedule doesn't change the volume by itself.
+     */
+    int volumeToSet() {
+        int[][] steps = volumeSteps();
+        java.time.LocalDateTime now = java.time.LocalDateTime.now(zone());
+        String start = FamilyPolicy.volumeStepStart(steps, now), seen = prefs.getString("volume_step_seen", null);
+        if (start == null || start.equals(seen)) return 0;
+        prefs.edit().putString("volume_step_seen", start).apply();
+        if (seen == null) return 0;
+        int[] st = steps[FamilyPolicy.volumeStep(steps, now.toLocalTime())];
+        return st[2] == 1 ? st[1] : 0;
+    }
+
+    /** The steps as {minute of day, limit, 1 to turn the volume to it}; a step that doesn't parse is skipped. */
+    int[][] volumeSteps() {
+        java.util.List<int[]> out = new java.util.ArrayList<>();
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(volumeStepsJson());
+            for (int i = 0; i < a.length(); i++) {
+                org.json.JSONObject o = a.optJSONObject(i);
+                if (o == null) continue;
+                try {
+                    LocalTime at = LocalTime.parse(o.getString("from"));
+                    int max = o.getInt("max");
+                    if (max >= 1 && max <= 100) out.add(new int[]{at.getHour() * 60 + at.getMinute(), max, o.optBoolean("set") ? 1 : 0});
+                } catch (Exception ignored) { }
+            }
+        } catch (org.json.JSONException ignored) { }
+        out.sort((x, y) -> Integer.compare(x[0], y[0]));
+        return out.toArray(new int[0][]);
+    }
 
     void setVolumeMax(int v) {
         prefs.edit().putInt("volume_max", Math.max(0, Math.min(100, v))).apply();

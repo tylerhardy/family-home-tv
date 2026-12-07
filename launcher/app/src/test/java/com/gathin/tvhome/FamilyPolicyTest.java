@@ -468,4 +468,30 @@ public class FamilyPolicyTest {
         assertEquals(-1, FamilyUpdate.codeOf(null));
         assertEquals("00ff10", FamilyUpdate.hex(new byte[]{0, -1, 16}));
     }
+
+    @Test
+    public void volumeCapFollowsTheStepInForceAndWrapsPastMidnight() {
+        int[][] steps = {{6 * 60, 50}, {17 * 60, 60}};
+        assertEquals(40, FamilyPolicy.volumeCap(40, new int[0][], LocalTime.of(12, 0)));
+        assertEquals(0, FamilyPolicy.volumeCap(0, null, LocalTime.of(12, 0)));
+        assertEquals(50, FamilyPolicy.volumeCap(40, steps, LocalTime.of(6, 0)));
+        assertEquals(50, FamilyPolicy.volumeCap(40, steps, LocalTime.of(16, 59)));
+        assertEquals(60, FamilyPolicy.volumeCap(40, steps, LocalTime.of(17, 0)));
+        assertEquals(60, FamilyPolicy.volumeCap(40, steps, LocalTime.of(23, 30)));
+        assertEquals(60, FamilyPolicy.volumeCap(40, steps, LocalTime.of(5, 59)));   // the evening step runs past midnight
+        assertEquals(30, FamilyPolicy.volumeCap(40, new int[][]{{20 * 60, 30}}, LocalTime.of(9, 0)));
+    }
+
+    @Test
+    public void volumeStepStartChangesOncePerStepAndCrossesMidnight() {
+        int[][] steps = {{6 * 60, 50, 0}, {17 * 60, 60, 1}};
+        java.time.LocalDateTime d = java.time.LocalDateTime.of(2026, 12, 7, 0, 0);
+        assertEquals("2026-12-07@360", FamilyPolicy.volumeStepStart(steps, d.withHour(6)));
+        assertEquals("2026-12-07@360", FamilyPolicy.volumeStepStart(steps, d.withHour(16).withMinute(59)));
+        assertEquals("2026-12-07@1020", FamilyPolicy.volumeStepStart(steps, d.withHour(17)));
+        assertEquals("2026-12-07@1020", FamilyPolicy.volumeStepStart(steps, d.withHour(23)));
+        assertEquals("2026-12-06@1020", FamilyPolicy.volumeStepStart(steps, d.withHour(5)));   // yesterday evening's step
+        assertEquals(1, FamilyPolicy.volumeStep(steps, LocalTime.of(5, 0)));
+        assertEquals(null, FamilyPolicy.volumeStepStart(new int[0][], d));
+    }
 }

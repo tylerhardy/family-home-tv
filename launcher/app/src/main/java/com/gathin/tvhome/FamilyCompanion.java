@@ -248,6 +248,13 @@ final class FamilyCompanion {
                 p.edit().putLong(REPORTED, now).apply();
             }
         }
+        long code = FamilyUpdate.installedCode(ctx);
+        if (p.getLong("companion_code", 0) != code) {
+            // After an update, fetch the whole document once: a setting this version knows and the last one didn't
+            // (volume_steps in 1.3.6) may sit at a revision the old version already applied. The page wins over a
+            // change the old version hadn't sent, so this version's defaults never overwrite the page's values.
+            p.edit().putLong("companion_code", code).putLong(REV, -1).putBoolean(DIRTY, false).apply();
+        }
         if (!p.getBoolean(FIELDS_SENT, false)) {
             // Once, after the update that added input tiles, daily limits and bedtime: the server has never heard them.
             p.edit().putBoolean(FIELDS_SENT, true).putBoolean(DIRTY, true).apply();
@@ -381,7 +388,8 @@ final class FamilyCompanion {
         s.put("bonus_until", bonus > System.currentTimeMillis()
                 ? java.time.Instant.ofEpochMilli(bonus).toString() : JSONObject.NULL);
         s.put("locked", store.lockedNow());
-        s.put("volume_max", store.volumeMax() > 0 ? store.volumeMax() : JSONObject.NULL);
+        s.put("volume_max", store.volumeBase() > 0 ? store.volumeBase() : JSONObject.NULL);
+        try { s.put("volume_steps", new JSONArray(store.volumeStepsJson())); } catch (org.json.JSONException e) { s.put("volume_steps", new JSONArray()); }
         long sleep = store.sleepAt();
         s.put("sleep_at", sleep > System.currentTimeMillis()
                 ? java.time.Instant.ofEpochMilli(sleep).toString() : JSONObject.NULL);
@@ -561,7 +569,12 @@ final class FamilyCompanion {
             if (s.has("locked") && s.getBoolean("locked") != store.lockedNow()) store.setLockedNow(s.getBoolean("locked"));
             if (s.has("volume_max")) {
                 int vm = s.isNull("volume_max") ? 0 : s.getInt("volume_max");
-                if (vm != store.volumeMax()) store.setVolumeMax(vm);
+                if (vm != store.volumeBase()) store.setVolumeMax(vm);
+            }
+            if (s.has("volume_steps")) {
+                JSONArray vs = s.optJSONArray("volume_steps");
+                String json = vs == null ? "[]" : vs.toString();
+                if (!json.equals(store.volumeStepsJson())) store.setVolumeStepsJson(json);
             }
             if (s.has("sleep_at")) {
                 long at = s.isNull("sleep_at") ? 0 : java.time.Instant.parse(s.getString("sleep_at")).toEpochMilli();

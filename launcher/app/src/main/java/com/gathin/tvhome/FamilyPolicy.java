@@ -340,4 +340,33 @@ final class FamilyPolicy {
     static int minutesLeft(long secs) {
         return secs <= 0 ? 0 : (int) ((secs + 59) / 60);
     }
+
+    /**
+     * The volume limit in force at {@code now}: steps are {minute of day, limit}, sorted by minute, each lasting until
+     * the next and the last running past midnight to the first. With no steps it is {@code base} (0 for none).
+     */
+    static int volumeCap(int base, int[][] steps, LocalTime now) {
+        int i = volumeStep(steps, now);
+        return i < 0 ? base : steps[i][1];
+    }
+
+    /** Which step is in force at {@code now} (steps as in volumeCap, a third field 1 to turn the volume to it), or -1. */
+    static int volumeStep(int[][] steps, LocalTime now) {
+        if (steps == null || steps.length == 0) return -1;
+        int m = now.getHour() * 60 + now.getMinute(), i = steps.length - 1;
+        for (int j = 0; j < steps.length; j++) if (steps[j][0] <= m) i = j;
+        return i;
+    }
+
+    /**
+     * When the step in force at {@code now} began, as "date@minute": it changes exactly when a new step starts, so the
+     * gatekeeper turns the volume once per start. A step that began before midnight began yesterday. Null for no steps.
+     */
+    static String volumeStepStart(int[][] steps, java.time.LocalDateTime now) {
+        int i = volumeStep(steps, now.toLocalTime());
+        if (i < 0) return null;
+        java.time.LocalDate day = now.toLocalDate();
+        if (steps[i][0] > now.getHour() * 60 + now.getMinute()) day = day.minusDays(1);
+        return day + "@" + steps[i][0];
+    }
 }

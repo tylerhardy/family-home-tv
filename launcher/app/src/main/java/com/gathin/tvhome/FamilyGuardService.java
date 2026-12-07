@@ -94,6 +94,7 @@ public class FamilyGuardService extends AccessibilityService {
             // under it, once a minute, and the status report's heartbeat.
             if (++ticks % 4 == 0) FamilyCompanion.sync(FamilyGuardService.this);
             reportStatus();
+            stepVolume();
             holdVolume();
             checkSleep();
             windDown();
@@ -339,6 +340,15 @@ public class FamilyGuardService extends AccessibilityService {
         android.os.PowerManager.WakeLock wl = pm.newWakeLock(android.os.PowerManager.FULL_WAKE_LOCK
                 | android.os.PowerManager.ACQUIRE_CAUSES_WAKEUP, "family:wake");
         wl.acquire(3000);
+    }
+
+    /** A volume step set to "turn the volume to it" has started: once, while the screen is on (or when it next is). */
+    private void stepVolume() {
+        if (!screenOn()) return;
+        int to = new FamilyStore(this).volumeToSet();
+        if (to <= 0) return;
+        audio().setStreamVolume(android.media.AudioManager.STREAM_MUSIC, to, android.media.AudioManager.FLAG_SHOW_UI);
+        Log.i(TAG, "volume step: set to " + to);
     }
 
     /** Pulls the volume back to the limit (the remote, or an app, raised it). */
