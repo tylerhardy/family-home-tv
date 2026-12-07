@@ -395,8 +395,9 @@ const day = d => new Date(d + "T12:00:00").toLocaleDateString(undefined, { weekd
 const mins = m => m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h ${String(Math.round(m % 60)).padStart(2, "0")} min`;
 const ago = d => { const m = (Date.now() - new Date(d)) / 60000; return m < 1 ? "just now" : m < 120 ? `${Math.round(m)} min ago` : `${Math.round(m / 60)} h ago`; };
 const IDLE = new Set(["Clock (idle)"]);
-// The launcher's own screens: screen time, but not an app to list (server.py OWN_SCREENS).
-const OWN = new Set(["Home", "PIN screen", "Parent area"]);
+// The launcher's own screens and the TV's system screens: not screen time, which is time in apps and inputs
+// (server.py OWN_SCREENS). The Today card says how long they were on, apart.
+const OWN = new Set(["Home", "PIN screen", "Parent area", "Settings", "Package installer"]);
 // Lines a parent acts on or wants to know; the rest (each app opened, titles, screen off) under Everything.
 const HEALTH = { gate: "PIN gatekeeper", homekey: "Home button", media: "Show titles", perm: "Self-repair permission",
   home: "Home screen", pin: "Parent PIN" };
@@ -923,17 +924,16 @@ function renderActivity() {
   }
   const days = perDay(segments(ev, doc && doc.status).filter(g => actWho === "*" || g.who === actWho));
   const today = localDate(new Date()), t = days[today] || {};
-  const all = Object.entries(t).filter(([l]) => !IDLE.has(l));
-  const total = all.reduce((n, r) => n + r[1], 0), own = all.filter(([l]) => OWN.has(l)).reduce((n, r) => n + r[1], 0);
-  const rows = all.filter(([l]) => !OWN.has(l)).sort((a, b) => b[1] - a[1]);
+  const rows = Object.entries(t).filter(([l]) => !IDLE.has(l) && !OWN.has(l)).sort((a, b) => b[1] - a[1]);
+  const total = rows.reduce((n, r) => n + r[1], 0), own = Object.entries(t).filter(([l]) => IDLE.has(l) || OWN.has(l)).reduce((n, r) => n + r[1], 0);
   $("today-total").textContent = mins(total);
   $("today-own").hidden = own < 1;
-  $("today-own").textContent = `of which ${mins(own)} on Home or the PIN screen`;
+  $("today-own").textContent = `Not counted: ${mins(own)} on Home, the PIN screen, settings or the idle clock`;
   const box = $("today-apps"); box.replaceChildren();
   if (!rows.length) box.innerHTML = '<div class="sub">Nothing yet today.</div>';
   appRows(box, rows);
   const week = $("week"); week.replaceChildren();
-  const dayMins = key => Object.entries(days[key] || {}).filter(([l]) => !IDLE.has(l)).reduce((n, r) => n + r[1], 0);
+  const dayMins = key => Object.entries(days[key] || {}).filter(([l]) => !IDLE.has(l) && !OWN.has(l)).reduce((n, r) => n + r[1], 0);
   const keys = [...Array(7)].map((_, i) => { const d = new Date(); d.setDate(d.getDate() - i); return localDate(d); });
   const most = Math.max(1, ...keys.map(dayMins));
   for (let i = 0; i < 7; i++) {

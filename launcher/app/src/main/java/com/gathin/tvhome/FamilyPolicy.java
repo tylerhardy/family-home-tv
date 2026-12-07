@@ -369,4 +369,20 @@ final class FamilyPolicy {
         if (steps[i][0] > now.getHour() * 60 + now.getMinute()) day = day.minusDays(1);
         return day + "@" + steps[i][0];
     }
+
+    /**
+     * What the TV's own app shows, named from its current source (the TCL property persist.sys.curInput, a TV input
+     * id): "AirPlay", "TCL Channel", "Live TV" for the tuner, "HDMI n" for hardware inputs 15 to 18, or null when
+     * it can't tell. An input tile's own name comes first, from its caller.
+     */
+    static String sourceLabel(String inputId) {
+        if (inputId == null || inputId.isEmpty()) return null;
+        String id = inputId.toLowerCase(java.util.Locale.ROOT);
+        if (id.contains("airplay")) return "AirPlay";
+        if (id.contains("channelplus") || id.contains("iptv")) return "TCL Channel";
+        if (id.contains("tunerinput")) return "Live TV";
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("/hw(1[5-8])$").matcher(id);
+        if (m.find()) return "HDMI " + (Integer.parseInt(m.group(1)) - 14);
+        return null;
+    }
 }

@@ -494,4 +494,15 @@ public class FamilyPolicyTest {
         assertEquals(1, FamilyPolicy.volumeStep(steps, LocalTime.of(5, 0)));
         assertEquals(null, FamilyPolicy.volumeStepStart(new int[0][], d));
     }
+
+    @Test
+    public void sourceLabelNamesWhatTheTvAppShows() {
+        assertEquals("AirPlay", FamilyPolicy.sourceLabel("com.mediatek.AirplayAPK/.AirPlayTvInputService"));
+        assertEquals("TCL Channel", FamilyPolicy.sourceLabel("com.tcl.channelplus/com.tcl.iptv.service.InputService"));
+        assertEquals("Live TV", FamilyPolicy.sourceLabel("com.tcl.tvinput/.TunerInputService/HW2"));
+        assertEquals("HDMI 1", FamilyPolicy.sourceLabel("com.tcl.tvinput/.TvPassThroughService/HW15"));
+        assertEquals("HDMI 4", FamilyPolicy.sourceLabel("com.tcl.tvinput/.TvPassThroughService/HW18"));
+        assertEquals(null, FamilyPolicy.sourceLabel(""));
+        assertEquals(null, FamilyPolicy.sourceLabel("com.example/.Other"));
+    }
 }

@@ -177,6 +177,14 @@ class TrustProxyUsed(Base):
         state = json.loads(self.req("GET", "/api/state").data)
         self.assertEqual(state["status"]["used"], {"org.example.kids": 23})
 
+    def test_a_new_source_in_the_same_package_is_a_new_line(self):
+        self.addCleanup(setattr, server.Handler, "status", None)
+        tv = {"Authorization": "Bearer tv-secret", "Content-Type": "application/json"}
+        for label in ("Live TV or an input", "Xbox", "Xbox"):
+            self.req("PUT", "/tv/status", json.dumps({"screen": True, "pkg": "com.tcl.tv", "label": label}), tv)
+        log = json.loads(self.req("GET", "/api/activity").data)["events"]
+        self.assertEqual([e["label"] for e in log if e["k"] == "app"], ["Live TV or an input", "Xbox"])
+
     def test_volume_by_time_of_day(self):
         tv = {"Authorization": "Bearer tv-secret", "Content-Type": "application/json"}
         js = {"Content-Type": "application/json"}
@@ -404,6 +412,16 @@ class Weekly(unittest.TestCase):
         self.assertIn("Busiest day: Friday, 1 h 00 min.", text)
         self.assertIn("Asked a parent 0 times.", text)
         self.assertEqual(title, "TV this week (Nov 29 to Dec 5)")
+
+    def test_home_and_the_pin_screen_are_not_screen_time(self):
+        ev = [{"t": self.ts(5, 10), "k": "app", "label": "Home"},
+              {"t": self.ts(5, 11), "k": "app", "label": "Netflix"},
+              {"t": self.ts(5, 11, 20), "k": "app", "label": "PIN screen"},
+              {"t": self.ts(5, 11, 30), "k": "app", "label": "Settings"},
+              {"t": self.ts(5, 11, 40), "k": "off"}]
+        _, text = server.weekly_summary(ev, self.ts(5, 19))
+        self.assertIn("Screen time: 20 min", text)
+        self.assertIn("Most: Netflix 20 min.", text)
 
     def test_last_app_runs_until_the_tv_went_quiet(self):
         ev = [{"t": self.ts(5, 10), "k": "app", "label": "Disney+"}, {"t": self.ts(5, 10, 5), "k": "asked"},

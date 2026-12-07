@@ -471,6 +471,18 @@ public class FamilyGuardService extends AccessibilityService {
         }
     }
 
+    private String lastSourceLogged;
+
+    /** android.os.SystemProperties is hidden but readable; empty when this firmware refuses it (as HomeKeyService). */
+    private static String systemProperty(String key) {
+        try {
+            Object value = Class.forName("android.os.SystemProperties").getMethod("get", String.class).invoke(null, key);
+            return value == null ? "" : value.toString();
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return "";
+        }
+    }
+
     /** The front app as a parent would name it. */
     private String frontLabel() {
         String pkg = frontPkg;
@@ -485,7 +497,14 @@ public class FamilyGuardService extends AccessibilityService {
         if (ANDROID_TV_HOME.equals(pkg)) return "Android TV home";
         if (FamilyTileActivity.TV_APP.equals(pkg)) {
             String in = inputKey();
-            return in != null ? label(in) : "Live TV or an input";
+            if (in != null) return label(in);
+            String source = systemProperty("persist.sys.curInput");
+            String named = FamilyPolicy.sourceLabel(source);
+            if (!source.equals(lastSourceLogged)) {
+                Log.i(TAG, "TV source: [" + source + "] named " + named);
+                lastSourceLogged = source;
+            }
+            return named != null ? named : "Live TV or an input";
         }
         try {
             android.content.pm.PackageManager pm = getPackageManager();

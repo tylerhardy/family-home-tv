@@ -76,7 +76,7 @@ import atvremote
 HERE = Path(__file__).resolve().parent
 VERSION_NAME = re.compile(r"^[0-9][0-9A-Za-z.+-]{0,39}$")
 # This page's own version, shown on its TV tab. A release bumps it with the add-on's (tests check they match).
-PAGE_VERSION = "1.3.6"
+PAGE_VERSION = "1.3.7"
 FIRST_REMOTE_UPDATE = 110302   # the first launcher that knows the update command
 PKG = re.compile(r"^[A-Za-z0-9_.]{1,200}(/[A-Za-z0-9_.$]{1,200})?$")
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -291,7 +291,10 @@ class Activity:
 
 # Screen time and the weekly summary ------------------------------------------------------------------------------
 IDLE = {"Clock (idle)"}                                  # not screen time; the page leaves it out too
-OWN_SCREENS = {"Home", "PIN screen", "Parent area"}      # screen time, but not an app to list
+# The launcher's own screens and the TV's system screens: not screen time either, since what a parent wants to know
+# is the time in apps and inputs (a TV left on Home counted 2 hours a day, 2026-12-07). Kept in the log, not counted.
+OWN_SCREENS = {"Home", "PIN screen", "Parent area", "Settings", "Package installer"}
+NOT_COUNTED = IDLE | OWN_SCREENS
 WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 
 
@@ -365,11 +368,10 @@ def weekly_summary(events, now_s, last_seen=None):
     per_day, apps = {}, {}
     for d in week:
         for label, m in days.get(d, {}).items():
-            if label in IDLE:
+            if label in NOT_COUNTED:
                 continue
             per_day[d] = per_day.get(d, 0) + m
-            if label not in OWN_SCREENS:
-                apps[label] = apps.get(label, 0) + m
+            apps[label] = apps.get(label, 0) + m
     total = sum(per_day.values())
     cut = dt.datetime.combine(week[0], dt.time()).timestamp()
     recent = [e for e in events if e["t"] >= cut]
@@ -387,7 +389,7 @@ def weekly_summary(events, now_s, last_seen=None):
         each = []
         for n in names + [None]:
             d = screen_minutes(events, now_s, last_seen, who=n)
-            m = sum(v for day in week for l, v in d.get(day, {}).items() if l not in IDLE)
+            m = sum(v for day in week for l, v in d.get(day, {}).items() if l not in NOT_COUNTED)
             if m >= 1:
                 each.append(f"{n or 'Everyone'} {hm(m)}")
         lines.append("By child: " + ", ".join(each) + ".")
@@ -1016,7 +1018,7 @@ class Handler(BaseHTTPRequestHandler):
                                                s.get("window_on", True), s.get("window_skip"), now_local,
                                                s.get("window_weekend"), WEEKEND_DAYS),
             "free_time_until": bonus if bonus_on else None,
-            "screen_time_today": round(sum(m for l, m in today.items() if l not in IDLE)),
+            "screen_time_today": round(sum(m for l, m in today.items() if l not in NOT_COUNTED)),
             "asking": (ask or {}).get("label") if ask and ask.get("asked") else None,
             "last_seen": dt.datetime.fromtimestamp(st["seen"], dt.timezone.utc).isoformat(timespec="seconds")
             if st else None,
@@ -1505,7 +1507,9 @@ class Handler(BaseHTTPRequestHandler):
                     st["who"] = names.get(st["profile"])
                     old = Handler.status
                     gone = not old or t - old["seen"] > STALE_S
-                    moved = gone or (old["screen"], old["pkg"], old.get("profile")) != (st["screen"], st["pkg"], st["profile"])
+                    # The label too: Live TV, AirPlay and every input are one package (com.tcl.tv), told apart only by it.
+                    moved = gone or ((old["screen"], old["pkg"], old.get("label"), old.get("profile"))
+                                     != (st["screen"], st["pkg"], st["label"], st["profile"]))
                     st["since"] = t if moved else old["since"]
                     st["seen"] = t
                     if old and gone and old["screen"]:

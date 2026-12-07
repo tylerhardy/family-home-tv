@@ -35,7 +35,8 @@ here is in the **Parent** tile on the TV, behind the PIN, and in the companion a
   done, to watch with a grown-up, or just asking. The request and the reason appear in the companion app, and you
   allow it from your phone. With alerts set up (ntfy or Discord, see `companion/README.md`), your
   phone buzzes too, and again if someone types the wrong PIN too often. On Sunday evenings the same channel gets
-  a summary of the week: screen time, the top apps and the busiest day.
+  a summary of the week: screen time, the top apps and the busiest day. Screen time is time in apps and inputs;
+  Home, the PIN screen, settings and the idle clock aren't counted.
   If the TV is on but the launcher stops reporting (a firmware update can turn it off), the same channel says so.
 - **Home Assistant**, if you run it: the companion app's server can show what is on and today's screen time there, and
   lock the TV or grant free time from an automation (`companion/home-assistant.yaml`).
