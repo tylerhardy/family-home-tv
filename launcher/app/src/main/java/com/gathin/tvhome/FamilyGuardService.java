@@ -104,6 +104,9 @@ public class FamilyGuardService extends AccessibilityService {
     private int ticks;
     /** An update the companion app asked for, waiting for the TV to be off or on Home (the command's id), or -1. */
     private long updateCmd = -1;
+    /** Just after an update, until this uptime: another app's task surfacing (the update ended ours) goes Home
+     *  instead of getting the PIN cover, which a leftover installer prompt got on the TV (2026-12-06). */
+    private long homeUntil;
 
     private final BroadcastReceiver screen = new BroadcastReceiver() {
         @Override
@@ -560,6 +563,10 @@ public class FamilyGuardService extends AccessibilityService {
 
     @Override
     protected void onServiceConnected() {
+        // A reconnect can bring a new instance while the old one's listener is still registered, and each one then
+        // ran every command from the page (an update started three times on the TV, 2026-12-06).
+        FamilyGuardService old = live;
+        if (old != null && old != this) FamilyCompanion.removeListener(old.companion);
         live = this;
         // A restart (a reboot, an update) can't know who is in front of the TV: the household's rules until picked.
         new FamilyStore(this).setActiveProfile(null);
@@ -598,6 +605,7 @@ public class FamilyGuardService extends AccessibilityService {
         seen.edit().putLong("code", code).apply();
         if (code != last) {
             Log.i(TAG, "updated from " + last + "; back to Home");
+            homeUntil = android.os.SystemClock.uptimeMillis() + 5_000;
             startActivity(new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
         }
@@ -609,6 +617,13 @@ public class FamilyGuardService extends AccessibilityService {
         if (e.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || e.getPackageName() == null) return;
         countUsage();   // the time so far belongs to what was in front before this window
         String pkg = e.getPackageName().toString();
+        if (android.os.SystemClock.uptimeMillis() < homeUntil && !pkg.equals(getPackageName()) && !stockHome(pkg)
+                && !"com.android.systemui".equals(pkg)) {
+            Log.i(TAG, "after the update, " + pkg + " surfaced; Home instead");
+            startActivity(new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
+            return;
+        }
         boolean channelWindow = TCL_CHANNEL.equals(pkg);
         if (TV_PARTS.contains(pkg)) pkg = FamilyTileActivity.TV_APP;
         if (SETTINGS_PARTS.contains(pkg)) pkg = TV_SETTINGS;

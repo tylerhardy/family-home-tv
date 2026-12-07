@@ -74,8 +74,13 @@ final class FamilyTiles {
             String name = now == null ? null : st.profiles().get(now);
             who = name == null ? ctx.getString(R.string.family_tiles_everyone) : ctx.getString(R.string.family_tiles_who, st.avatar(now), name);
         }
-        long secs = who != null || component == null || component.getPackageName().equals(ctx.getPackageName()) ? -1
-                : new FamilyStore(ctx).policy().limitSecondsLeft(component.getPackageName());
+        // An input tile is one of our own aliases; its limit is kept under "tvinput.<tile>".
+        String tile = component == null || !component.getPackageName().equals(ctx.getPackageName()) ? null
+                : FamilyTileActivity.keyOf(component.getClassName());
+        String limitKey = who != null || component == null ? null
+                : tile != null ? FamilyPolicy.INPUT_KEY + tile
+                : component.getPackageName().equals(ctx.getPackageName()) ? null : component.getPackageName();
+        long secs = limitKey == null ? -1 : new FamilyStore(ctx).policy().limitSecondsLeft(limitKey);
         if (secs < 0 && who == null) {
             if (pill != null) pill.setVisibility(View.GONE);
             return;

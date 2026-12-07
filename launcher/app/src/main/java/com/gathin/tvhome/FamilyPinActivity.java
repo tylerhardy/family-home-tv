@@ -521,7 +521,11 @@ public class FamilyPinActivity extends Activity {
         if (o == null) return "";
         switch (o.why) {
             case "locked": return getString(R.string.family_pin_why_locked);
-            case "bedtime": return o.at == null ? getString(R.string.family_pin_why_bedtime) : getString(R.string.family_pin_why_bedtime_until, when(o.at, now));
+            case "bedtime": return o.at == null ? getString(R.string.family_pin_why_bedtime)
+                    // "until 7:00 AM", not "until at 7:00 AM", when it ends today
+                    : getString(R.string.family_pin_why_bedtime_until, whenDays(o.at, now) == 0
+                        ? java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US).format(o.at)
+                        : when(o.at, now));
             case "limit": return getString(R.string.family_pin_why_limit);
             default:
                 whyOpens = o.at != null;

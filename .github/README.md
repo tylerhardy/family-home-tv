@@ -71,13 +71,14 @@ except the remote.
 
 <table>
   <tr>
-    <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/now-dark.png"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/now-light.png" alt="Now: what is playing on the TV, Lock the TV, free time for 30 minutes to 2 hours, and a message to the screen"></picture></td>
-    <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/remote-dark.png"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/remote-light.png" alt="Remote: power, input, volume, channel, a direction pad, back, home, keyboard and playback keys"></picture></td>
-    <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/rules-dark.png"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/rules-light.png" alt="Rules: free-time hours, and PIN, Free or Open for each app"></picture></td>
-    <td width="25%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/activity-dark.png"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/activity-light.png" alt="Activity: screen time today by app, the last 7 days, and what happened"></picture></td>
+    <td width="20%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/now-dark.png"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/now-light.png" alt="Now: what is playing on the TV and who is watching, Lock the TV, free time for 30 minutes to 2 hours, and a message to the screen"></picture></td>
+    <td width="20%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/remote-dark.png"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/remote-light.png" alt="Remote: power, input, volume, channel, a direction pad, back, home, keyboard and playback keys"></picture></td>
+    <td width="20%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/rules-dark.png"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/rules-light.png" alt="Rules: each child with a picture, weekday and weekend free-time hours, and PIN, Free or Open for each app"></picture></td>
+    <td width="20%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/activity-dark.png"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/activity-light.png" alt="Activity: screen time today by app, the last 7 days, and what happened"></picture></td>
+    <td width="20%"><picture><source media="(prefers-color-scheme: dark)" srcset="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/tv-dark.png"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/page/tv-light.png" alt="TV: TV health, with each protection on, and versions of the TV and the companion app, with Update the TV when a new build is offered"></picture></td>
   </tr>
   <tr>
-    <td align="center">Now</td><td align="center">Remote</td><td align="center">Rules</td><td align="center">Activity</td>
+    <td align="center">Now</td><td align="center">Remote</td><td align="center">Rules</td><td align="center">Activity</td><td align="center">TV</td>
   </tr>
 </table>
 

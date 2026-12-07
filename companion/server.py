@@ -76,7 +76,7 @@ import atvremote
 HERE = Path(__file__).resolve().parent
 VERSION_NAME = re.compile(r"^[0-9][0-9A-Za-z.+-]{0,39}$")
 # This page's own version, shown on its TV tab. A release bumps it with the add-on's (tests check they match).
-PAGE_VERSION = "1.3.2"
+PAGE_VERSION = "1.3.4"
 FIRST_REMOTE_UPDATE = 110302   # the first launcher that knows the update command
 PKG = re.compile(r"^[A-Za-z0-9_.]{1,200}(/[A-Za-z0-9_.$]{1,200})?$")
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
