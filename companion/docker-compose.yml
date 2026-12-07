@@ -1,4 +1,4 @@
-# The parent page, for a household: docker compose up -d, from this folder. companion/README.md has the rest.
+# The companion app, for a household: docker compose up -d, from this folder. companion/README.md has the rest.
 #
 # Before the first start:
 #   openssl rand -hex 32 > tv_token                     # the secret the TV sends; pair the TV with it

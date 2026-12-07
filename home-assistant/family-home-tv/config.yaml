@@ -1,7 +1,7 @@
-name: Family Home TV parent page
-version: "1.3.0"
+name: Family Home TV companion app
+version: "1.3.2"
 slug: family_home_tv
-description: The parent page for the Family Home TV launcher, run as a Home Assistant add-on.
+description: The companion app for the Family Home TV launcher, run as a Home Assistant add-on.
 url: https://github.com/tylerhardy/family-home-tv/tree/main/companion
 arch: [aarch64, amd64, armv7]
 init: false
@@ -11,7 +11,7 @@ map:
 ports:
   8765/tcp: 8765
 ports_description:
-  8765/tcp: The parent page (open it from your phone)
+  8765/tcp: The companion app (open it from your phone)
 options:
   parent_password: ""
   tv_ip: ""

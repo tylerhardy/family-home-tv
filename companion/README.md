@@ -1,8 +1,8 @@
-# Companion: the parent page
+# Companion: the companion app
 
 A small web server and phone page for the family launcher. Parents change the TV's rules from a phone, see what is
 on, answer "Ask a parent", send a message to the screen, and use a full remote. The TV keeps working when the server
-is down: its own Parent area does everything the page does except the remote.
+is down: its own Parent area does everything the companion app does except the remote.
 
 Python standard library only, plus the `openssl` command. `python:3-slim` runs it as is.
 
@@ -26,7 +26,7 @@ TV_TOKEN_FILE=./tv_token TV_IP=192.168.1.50 python3 server.py --data ./data --po
 Then pair the TV with the server: `TV_HOST=<tv ip> family/tools/companion-pair.sh <server url> <token file>` hands
 the launcher the address and the token over ADB, so pair before you turn the TV's network debugging off (or run
 `setup.sh` with `COMPANION_URL` and `COMPANION_TOKEN_FILE` to pair as its last step). The launcher picks it up
-within a minute. Open the page, log in, and pair the remote from the Remote tab (the TV shows a code).
+within a minute. Open the companion app, log in, and pair the remote from the Remote tab (the TV shows a code).
 
 | Setting | What it does |
 |---|---|
@@ -37,9 +37,9 @@ within a minute. Open the page, log in, and pair the remote from the Remote tab 
 | `COOKIE_SECURE=1` | Marks the session cookie Secure. Set automatically behind a proxy that sends `X-Forwarded-Proto: https`. |
 | `NTFY_URL`, `NTFY_TOKEN_FILE` | Optional phone alerts through [ntfy](https://ntfy.sh): the topic URL (pick a long random topic on ntfy.sh, or use your own server), and a file holding an access token if the server needs one. |
 | `DISCORD_WEBHOOK_FILE` | Optional: the same alerts to a Discord channel, from a file holding its webhook URL. |
-| `NOTIFY_EVENTS` | Which alerts: `ask` (a child pressed Ask a parent), `lockout` (too many wrong PINs), `weekly` (the summary below) and `silent` (the remote sees the screen on, but the launcher hasn't reported for 10 minutes, so the PIN may be off; needs `TV_IP` and a paired remote), `pin` (a new parent PIN was set from the page) and `health` (the TV reports a protection newly off: the PIN gatekeeper, the Home button, show titles, the self-repair permission, the home screen or the PIN). All six by default. |
+| `NOTIFY_EVENTS` | Which alerts: `ask` (a child pressed Ask a parent), `lockout` (too many wrong PINs), `weekly` (the summary below) and `silent` (the remote sees the screen on, but the launcher hasn't reported for 10 minutes, so the PIN may be off; needs `TV_IP` and a paired remote), `pin` (a new parent PIN was set from the companion app) `health` (the TV reports a protection newly off: the PIN gatekeeper, the Home button, show titles, the self-repair permission, the home screen or the PIN) and `update` (the TV reports a new launcher version). All seven by default. |
 | `WEEKLY_SUMMARY` | When the weekly summary goes out, in the server's time zone (`TZ`): `sun 19:00` by default, or `off`. Screen time for the last seven days, the top apps, the busiest day and how often a child asked. `python3 server.py --data <dir> --summary` prints it. |
-| `PAGE_URL` | The page's address, so an alert opens it. |
+| `PAGE_URL` | The companion app's address, so an alert opens it. |
 | `HA_TOKEN_FILE` | Optional: turns on the Home Assistant routes under `/ha/`, with a token of their own (`openssl rand -hex 32`). See below. |
 | `PORT`, `BIND`, `DATA_DIR` | Where it listens and keeps its files. |
 
@@ -77,7 +77,7 @@ message to the screen). Its comments have the three setup steps. Tested against 
   uses the hours of the child watching, if one picked their name, and `watching` names them.
 
 **As a Home Assistant add-on:** add this repository under Settings, Add-ons, Add-on store, Repositories, and
-install "Family Home TV parent page". Its documentation tab has the steps; it makes both tokens for you.
+install "Family Home TV companion app". Its documentation tab has the steps; it makes both tokens for you.
 
 ## Children's profiles
 
@@ -86,17 +86,22 @@ The settings document's `profiles` list holds each child's own copy of the rules
 of the document is the household's, used when nobody picked a name on the TV. The launcher reports who is watching
 in its status (`profile`), each profile's minutes used today (`used_by`, with `_` for the household's), and marks
 each "app" line in the activity log with the child's name; the weekly summary lists screen time by child. The
-`profile` command (`/api/command`, value a child's id or `""`) sets who is watching from the page.
+`profile` command (`/api/command`, value a child's id or `""`) sets who is watching from the companion app.
 
 ## Updates for the TV
 
-The page can offer the TV a new launcher build, so updates need no computer by the TV. `family/tools/offer-update.sh
-<MAJOR.MINOR.PATCH> <data folder>` builds that version and puts it in the data folder's `update/` (`update.apk` and
-`update.json`, with its version and SHA-256). The launcher asks `/tv/update` once a day, or at once from Parent area,
-This TV, Check for updates, and fetches `/tv/update.apk`, both with its bearer token. It installs only after a parent
-presses the update row and then Install on Android's own prompt, and it refuses a file whose checksum, signing key or
-version isn't the one offered. The build must be signed with the key the TV's launcher was installed with. An
-unpaired launcher looks at this project's GitHub releases instead, only when a parent presses Check for updates. Remove `update/` to withdraw an offer.
+The companion app can offer the TV a new launcher build, so updates need no computer by the TV.
+`family/tools/offer-update.sh <MAJOR.MINOR.PATCH> <data folder>` builds that version and puts it in the data folder's
+`update/` (`update.apk` and `update.json`, with its version and SHA-256). The TV tab's Versions card shows the
+launcher the TV runs (reported from 1.3.1), the companion app's version, and whether a build is waiting; **Update the
+TV** (`PUT /api/update-tv`) sends an `update` command, which the TV runs the next time it is off or showing Home. The
+launcher also asks `/tv/update` once a day, and at once from Parent area, This TV. It fetches `/tv/update.apk` with its
+bearer token and refuses a file whose checksum, signing key or version isn't the one offered. Android 12 and later
+install it without a prompt once the launcher installed itself the previous time; the first self-update, and older
+Android, show Android's prompt on the TV. The log records each request and each new version the TV reports, and the
+`update` alert says when the TV updated. The build must be signed with the key the TV's launcher was installed with.
+An unpaired launcher looks at this project's GitHub releases instead, only when a parent presses Check for updates.
+Remove `update/` to withdraw an offer.
 
 ## Files
 

@@ -3,6 +3,7 @@ import http.client
 import datetime as dt
 import hashlib
 import json
+import re
 import time
 import http.server
 import os
@@ -175,6 +176,84 @@ class TrustProxyUsed(Base):
         self.assertEqual(self.req("PUT", "/tv/status", body, tv).status, 200)
         state = json.loads(self.req("GET", "/api/state").data)
         self.assertEqual(state["status"]["used"], {"org.example.kids": 23})
+
+    def test_versions_the_tv_and_the_page(self):
+        self.addCleanup(setattr, server.Handler, "status", None)
+        self.addCleanup(setattr, server.Handler, "update_dir", None)
+        server.Handler.update_dir = Path(self.dir) / "update"
+        tv = {"Authorization": "Bearer tv-secret", "Content-Type": "application/json"}
+        self.req("PUT", "/tv/status", json.dumps({"screen": True}), tv)          # a launcher older than 1.3.1
+        state = json.loads(self.req("GET", "/api/state").data)
+        self.assertEqual((state["status"]["version"], state["status"]["code"]), (None, None))
+        self.assertEqual(state["versions"], {"page": server.PAGE_VERSION, "offer": None})
+        for bad in ({"version": "../x", "code": "5"}, {"version": "1" * 50, "code": True}, {"version": 3, "code": -1}):
+            self.req("PUT", "/tv/status", json.dumps({"screen": True} | bad), tv)
+            st = json.loads(self.req("GET", "/api/state").data)["status"]
+            self.assertEqual((st["version"], st["code"]), (None, None), bad)
+        self.req("PUT", "/tv/status", json.dumps({"screen": True, "version": "1.3.1", "code": 110301}), tv)
+        server.Handler.update_dir.mkdir()
+        (server.Handler.update_dir / "update.apk").write_bytes(b"apk")
+        (server.Handler.update_dir / "update.json").write_text(
+            json.dumps({"name": "1.3.2", "code": 110302, "sha256": "a" * 64}))
+        state = json.loads(self.req("GET", "/api/state").data)
+        self.assertEqual((state["status"]["version"], state["status"]["code"]), ("1.3.1", 110301))
+        self.assertEqual(state["versions"]["offer"], {"name": "1.3.2", "code": 110302})   # no sha256 or size here
+
+    def test_update_the_tv_from_the_app(self):
+        from unittest import mock
+        self.addCleanup(setattr, server.Handler, "status", None)
+        self.addCleanup(setattr, server.Handler, "update_dir", None)
+        self.addCleanup(setattr, server.Handler, "tv_code", None)
+        self.addCleanup(setattr, server.Handler, "update_asked", 0.0)
+        self.addCleanup(setattr, server.Handler, "command", None)
+        server.Handler.update_dir = Path(self.dir) / "update"
+        tv = {"Authorization": "Bearer tv-secret", "Content-Type": "application/json"}
+        put = lambda: self.req("PUT", "/api/update-tv", "{}", {"Content-Type": "application/json"})
+        self.assertEqual(put().status, 400)                                   # nothing offered
+        server.Handler.update_dir.mkdir()
+        (server.Handler.update_dir / "update.apk").write_bytes(b"apk")
+        (server.Handler.update_dir / "update.json").write_text(
+            json.dumps({"name": "1.3.2", "code": 110302, "sha256": "a" * 64}))
+        self.req("PUT", "/tv/status", json.dumps({"screen": True}), tv)              # 1.3.0 reports no version
+        self.assertIn("too old", json.loads(put().data)["error"])
+        with mock.patch.object(server.Notifier, "send") as send:
+            self.req("PUT", "/tv/status", json.dumps({"screen": True, "version": "1.3.1", "code": 110301}), tv)
+            self.assertIn("too old", json.loads(put().data)["error"])            # 1.3.1 doesn't know the command
+            server.FIRST_REMOTE_UPDATE = 110301
+            self.addCleanup(setattr, server, "FIRST_REMOTE_UPDATE", 110302)
+            r = put()
+            self.assertEqual(r.status, 200)
+            self.assertEqual(server.Handler.command["action"], "update")
+            self.assertEqual(server.Handler.command["value"], "1.3.2")
+            self.assertEqual(put().status, 400)                               # one request every 10 s
+            self.req("PUT", "/tv/status", json.dumps({"screen": True, "version": "1.3.1", "code": 110301}), tv)
+            send.assert_not_called()                                          # same version: no alert
+            self.req("PUT", "/tv/status", json.dumps({"screen": True, "version": "1.3.2", "code": 110302}), tv)
+            self.assertEqual([c.args[0] for c in send.call_args_list], ["update"])
+        server.Handler.update_asked = 0.0
+        self.assertEqual(put().status, 400)                                   # the TV already runs it
+        log = json.loads(self.req("GET", "/api/activity").data)["events"]
+        ups = [e for e in log if e.get("k") == "update"]
+        self.assertEqual([(e.get("asked"), e.get("done")) for e in ups], [("1.3.2", None), (None, "1.3.2")])
+
+    def test_a_snapshot_failure_keeps_the_whole_reason(self):
+        self.addCleanup(setattr, server.Handler, "snap", None)
+        sid = json.loads(self.req("PUT", "/api/snapshot", "{}", {"Content-Type": "application/json"}).data)["id"]
+        # The launcher form-encodes the reason (URLEncoder: spaces become +); it once arrived as "The".
+        r = self.req("PUT", f"/tv/snapshot?id={sid}&error=The+TV+screen+is+off", "",
+                     {"Authorization": "Bearer tv-secret"})
+        self.assertEqual(r.status, 200)
+        self.assertEqual(server.Handler.snap["error"], "The TV screen is off")
+
+    def test_page_version_matches_the_add_on(self):
+        here = Path(__file__).resolve().parent.parent
+        for cfg in (here / "home-assistant/family-home-tv/config.yaml",
+                    here / "family/public/home-assistant/family-home-tv/config.yaml"):
+            if cfg.is_file():
+                m = re.search(r'^version: "([^"]+)"', cfg.read_text(), re.M)
+                self.assertEqual(server.PAGE_VERSION, m.group(1), "bump PAGE_VERSION and the add-on together")
+                return
+        self.skipTest("no add-on config beside this checkout")
 
 
 class Alerts(unittest.TestCase):

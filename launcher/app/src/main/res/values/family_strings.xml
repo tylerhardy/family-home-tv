@@ -9,7 +9,7 @@
     <string name="family_section_right_now">Right now</string>
     <string name="family_parent_locked">"TV is LOCKED: everything asks for the PIN  (unlock)"</string>
     <string name="family_parent_lock_now">Lock TV now</string>
-    <string name="family_parent_lock_hint">Everything asks for the PIN, Always open apps and the inputs too, until you unlock it here or on the parent page.</string>
+    <string name="family_parent_lock_hint">Everything asks for the PIN, Always open apps and the inputs too, until you unlock it here or in the companion app.</string>
     <string name="family_parent_free_now">Free time now: %1$s</string>
     <string name="family_parent_free_now_hint">Free time apps open without the PIN for a while, after chores or homework.</string>
     <string name="family_parent_children_none">Children: none, one set of rules for everyone</string>
@@ -39,7 +39,7 @@
     <string name="family_parent_theme_none">none</string>
     <string name="family_parent_theme_hint">The wallpaper, colours and clock. The tiles and the rules stay as they are.</string>
     <string name="family_parent_change_pin">Change PIN</string>
-    <string name="family_parent_change_pin_hint">A forgotten PIN can also be set again from the parent page, TV tab.</string>
+    <string name="family_parent_change_pin_hint">A forgotten PIN can also be set again from the companion app, TV tab.</string>
     <string name="family_parent_launcher_settings">Launcher settings</string>
     <string name="family_parent_close">Close the Parent area</string>
     <string name="family_parent_close_hint">Back to Home. The next visit here asks for the PIN again.</string>
@@ -54,7 +54,7 @@
     <string name="family_children_remove_button">Remove</string>
     <string name="family_children_keep">Keep</string>
     <string name="family_children_picture">Picture for %1$s: %2$s</string>
-    <string name="family_children_picture_hint">Shown on Who\'s watching, Home and the parent page.</string>
+    <string name="family_children_picture_hint">Shown on Who\'s watching, Home and the companion app.</string>
     <string name="family_children_add">Add a child</string>
     <string name="family_children_name_title">Child\'s name</string>
     <string name="family_children_bad_name">Children: that name can\'t be used</string>
@@ -155,7 +155,7 @@
     <string name="family_pin_use_digits">Use %1$d to %2$d digits.</string>
     <string name="family_pin_mismatch">The two PINs did not match. Start again.</string>
     <string name="family_pin_wrong">Wrong PIN</string>
-    <string name="family_guard_pin_changed">The parent PIN was changed from the parent page</string>
+    <string name="family_guard_pin_changed">The parent PIN was changed from the companion app</string>
     <string name="family_tile_not_connected">%1$s isn\'t connected to a known input</string>
     <string name="family_tile_cant_switch">Can\'t switch to %1$s</string>
     <string name="family_input_custom_name">%1$s (%2$s)</string>
@@ -208,7 +208,7 @@
     </plurals>
     <string name="family_health_row_hint">What keeps the rules working, and whether each part is on.</string>
     <string name="family_health_title">TV health</string>
-    <string name="family_health_note">Each part reads the TV\'s own settings, so one turned off in Settings, by a force stop or by an update shows here. The parent page shows the same and alerts when something goes off.</string>
+    <string name="family_health_note">Each part reads the TV\'s own settings, so one turned off in Settings, by a force stop or by an update shows here. The companion app shows the same and alerts when something goes off.</string>
     <string name="family_health_fix_all">Fix: turn them back on</string>
     <string name="family_health_fix_hint">Puts the PIN gatekeeper, the Home button and the show titles back on.</string>
     <string name="family_health_fixed">Turned back on</string>
@@ -217,13 +217,13 @@
     <string name="family_health_off">✗  %1$s: off</string>
     <string name="family_health_gate">PIN gatekeeper</string>
     <string name="family_health_homekey">Home button</string>
-    <string name="family_health_media">Show titles for the parent page</string>
+    <string name="family_health_media">Show titles for the companion app</string>
     <string name="family_health_perm">Self-repair permission</string>
     <string name="family_health_home">Home screen</string>
     <string name="family_health_pin">Parent PIN</string>
     <string name="family_health_gate_what">Covers a locked app with the PIN screen, and keeps limits and bedtime.</string>
     <string name="family_health_homekey_what">Brings the remote\'s Home button here instead of the TV\'s own home screen.</string>
-    <string name="family_health_media_what">Lets the parent page show what is playing. Notifications are never read.</string>
+    <string name="family_health_media_what">Lets the companion app show what is playing. Notifications are never read.</string>
     <string name="family_health_perm_what">Lets the TV turn its own protections back on after a force stop or an update.</string>
     <string name="family_health_home_what">This launcher is the TV\'s home screen.</string>
     <string name="family_health_pin_what">The Parent area and locked apps ask for it.</string>
@@ -236,8 +236,8 @@
     <string name="family_update_repo" translatable="false">tylerhardy/family-home-tv</string>
     <string name="family_update_row_check">Check for updates  (this is %1$s)</string>
     <string name="family_update_row_offer">Update to %1$s  (this is %2$s)</string>
-    <string name="family_update_hint_page">Updates come from the parent page, which offers the build its owner put there. Nothing is installed until you press Install on the TV\'s own prompt.</string>
-    <string name="family_update_hint_github">Updates come from this project\'s releases on GitHub. Nothing is installed until you press Install on the TV\'s own prompt.</string>
+    <string name="family_update_hint_page">Updates come from the companion app, which offers the build its owner put there. Press this row, or Update the TV in the companion app. Android may ask once on the TV; after that it installs by itself, checked against its checksum and this launcher\'s key.</string>
+    <string name="family_update_hint_github">Updates come from this project\'s releases on GitHub, checked only when you press this row. Android may ask once on the TV; after that it installs by itself, checked against its checksum and this launcher\'s key.</string>
     <string name="family_update_checking">Checking…</string>
     <string name="family_update_none">Up to date</string>
     <string name="family_update_check_failed">Couldn\'t check for updates. Try again later.</string>

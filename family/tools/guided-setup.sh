@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # A guided first install for someone new to ADB: asks for what it needs, checks each step before the next, then
-# runs setup.sh (and companion-pair.sh if you run the parent page). Everything it does can be undone with
+# runs setup.sh (and companion-pair.sh if you run the companion app). Everything it does can be undone with
 # family/tools/restore-stock.sh.
 #
 # Usage: family/tools/guided-setup.sh          (TV_HOST=<tv ip> skips the first question)
@@ -59,8 +59,8 @@ fi
 yes "Go ahead?" || { echo "Stopped; nothing changed on the TV."; exit 0; }
 family/tools/setup.sh "$APK"
 
-say "5. The parent page (optional)"
-if yes "Do you run the parent page (companion/) and want to pair the TV with it now?"; then
+say "5. The companion app (optional)"
+if yes "Do you run the companion app (companion/) and want to pair the TV with it now?"; then
   url=$(ask "The page's address" "https://tv.example.com")
   tok=$(ask "The token file the server reads" "./companion/tv_token")
   family/tools/companion-pair.sh "$url" "$tok"

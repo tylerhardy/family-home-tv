@@ -15,14 +15,14 @@ parents decide what opens when:
 - **Daily limits:** a number of minutes a day for any app. When they are used up, the app asks for the PIN, even
   an always-open one, with warnings before.
 - **Input tiles** for consoles, a PC or game streaming, each opening one of the TV's inputs, with or without the
-  PIN. Pick the input for each tile in the Parent area or on the page; a tile with none is hidden.
-- **Ask a parent:** the PIN screen sends the request to the parent page, so a parent can allow it from a phone
+  PIN. Pick the input for each tile in the Parent area or in the companion app; a tile with none is hidden.
+- **Ask a parent:** the PIN screen sends the request to the companion app, so a parent can allow it from a phone
   without typing the PIN in front of the children.
 - **Children's profiles** (optional): each child's own app locks, bedtime hours, daily limits and screen time.
   The TV asks "Who's watching?" when it wakes; nobody picked keeps the household's rules.
-- **A parent area** on the TV (the Parent tile, behind the PIN) and an optional **parent page** for a phone, with
+- **A parent area** on the TV (the Parent tile, behind the PIN) and an optional **companion app** for a phone, with
   the same settings, what is on screen now, an activity log, screenshots, messages to the screen, a volume limit, a
-  sleep timer and a full remote. The page is the `companion/` server, which the household runs itself, with
+  sleep timer and a full remote. The companion app is the `companion/` server, which the household runs itself, with
   optional phone alerts (ntfy or Discord), a weekly summary and Home Assistant.
 
 Wrong PINs lock the pad for 1, 2, 4, then 5 minutes. An app unlocked with the PIN stays unlocked through a short
@@ -41,9 +41,9 @@ Day-to-day use, for parents: [GUIDE.md](GUIDE.md).
   matching list in `examples/` or none.
 - Two accessibility services of its own: the **gatekeeper** (`FamilyGuardService`), which sees which app is in
   front and covers a locked one with the PIN pad, and upstream's Home key helper. They read the app and window
-  names in front, never what is on screen, except for a screenshot a parent asks for from the page.
+  names in front, never what is on screen, except for a screenshot a parent asks for from the companion app.
 - `WRITE_SECURE_SETTINGS`, granted over ADB, so the launcher can turn its own services back on.
-- With the parent page: the `INTERNET` permission, for HTTPS to the household's own server and nowhere else. This
+- With the companion app: the `INTERNET` permission, for HTTPS to the household's own server and nowhere else. This
   is the one place it parts from upstream's offline launcher, so it is a separate project rather than part of
   CleanYourTV. Without a server, nothing reaches the network.
 
@@ -63,7 +63,7 @@ page, so the neutral build is enough. To bake your own defaults in instead:
    hidden apps.
 
 `family/household/` is yours: keep it out of any public fork. Everything in it can also be changed later from the
-Parent area or the page, and a value changed there survives updates.
+Parent area or the companion app, and a value changed there survives updates.
 
 ## Install
 
@@ -85,17 +85,17 @@ Parent tile.
   wizard, and `tools/disable.sh` refuses to disable it while it owns one. On Ethernet with Wi-Fi off, `setup.sh`
   passes `FORCE_SETUPWRAITH=1` itself.
 - `TV_HOST=<tv ip> family/tools/check.sh --fix` puts back anything a firmware update undid.
-- To close ADB again afterwards, turn off Network debugging. The launcher and the page, its remote included, keep
+- To close ADB again afterwards, turn off Network debugging. The launcher and the companion app, its remote included, keep
   working; `setup.sh`, `check.sh` and `restore-stock.sh` need it back on.
 
-## The parent page
+## The companion app
 
 See `companion/README.md`: run the server, set the parent password, then hand the TV its address and token with
 `TV_HOST=<tv ip> family/tools/companion-pair.sh <server url> <token file>`. Behind Authelia or similar, set
 `TRUST_PROXY_AUTH=1` and let the proxy do the login. With Home Assistant, the add-on in `home-assistant/` runs the
 page for you: add this repo under Settings, Add-ons, Add-on store, Repositories.
 
-The page's TV tab saves the rules to a file and loads them back, for a new TV or after a reset.
+The companion app's TV tab saves the rules to a file and loads them back, for a new TV or after a reset.
 
 ## Turning it off
 
@@ -113,5 +113,5 @@ The page's TV tab saves the rules to a file and loads them back, for a new TV or
 
 ## Credits
 
-Built on [CleanYourTV](https://github.com/Gathin23/cleanyourtv) by Gathin (MIT). The page's remote speaks the Android
+Built on [CleanYourTV](https://github.com/Gathin23/cleanyourtv) by Gathin (MIT). The companion app's remote speaks the Android
 TV Remote protocol v2, with message layouts from [androidtvremote2](https://github.com/tronikos/androidtvremote2).

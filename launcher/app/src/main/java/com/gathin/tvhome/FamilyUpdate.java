@@ -31,7 +31,7 @@ import java.util.function.Consumer;
 
 /**
  * family: the launcher updates itself, only when a parent presses Install in the Parent area and then on Android's
- * own install prompt. Where it looks: the paired parent page (GET /tv/update, which offers whatever the household put
+ * own install prompt. Where it looks: the paired companion app (GET /tv/update, which offers whatever the household put
  * in its update folder), or, on a TV without a page, this project's public GitHub releases (family_update_repo).
  *
  * An update is refused unless its SHA-256 matches what was offered and it is signed with the same certificate as the
@@ -221,6 +221,11 @@ final class FamilyUpdate {
         PackageInstaller pi = ctx.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams sp = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         sp.setAppPackageName(ctx.getPackageName());
+        // Android 12+ installs an update to the app doing the installing without its prompt, once that app installed
+        // itself the last time (installer of record); before that, or on older Android, the prompt still shows.
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+            sp.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+        }
         int id = pi.createSession(sp);
         try (PackageInstaller.Session s = pi.openSession(id)) {
             try (InputStream in = new FileInputStream(apk); OutputStream out = s.openWrite("update.apk", 0, apk.length())) {
@@ -236,13 +241,24 @@ final class FamilyUpdate {
     }
 
     /** The installer's answer: it needs the parent's yes (shows Android's prompt), or it finished. */
+    private static final String[] KNOWN_INSTALLERS = {"com.google.android.packageinstaller", "com.android.packageinstaller"};
+
     public static final class Done extends BroadcastReceiver {
         @Override
         public void onReceive(Context ctx, Intent intent) {
             int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
             if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
                 Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
-                if (confirm != null) ctx.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                if (confirm != null) {
+                    // Android's own "update this app?" for this launcher: let it through the PIN for two minutes, or an
+                    // update the companion app started, with no parent session on the TV, sits under the PIN.
+                    android.content.pm.ResolveInfo r = ctx.getPackageManager().resolveActivity(confirm, 0);
+                    String installer = r != null && r.activityInfo != null ? r.activityInfo.packageName : null;
+                    for (String pkg : installer != null ? new String[] {installer} : KNOWN_INSTALLERS) {
+                        FamilyGate.passInstaller(pkg, 120_000);
+                    }
+                    ctx.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                }
             } else if (status != PackageInstaller.STATUS_SUCCESS) {
                 Log.w(TAG, "installer: " + status + " " + intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE));
                 new File(ctx.getCacheDir(), "update.apk").delete();

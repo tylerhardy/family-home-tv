@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offers a launcher build to the TV through the parent page: builds it as VERSION, then puts it in the page's update
+# Offers a launcher build to the TV through the companion app: builds it as VERSION, then puts it in the page's update
 # folder (DATA/update: update.apk and update.json). The TV sees it within a day, or at once from Parent area, Check
 # for updates, and installs it only when a parent presses Install there and on Android's prompt. The build must be
 # signed with the key the TV's launcher was installed with (work/signing here), or the TV refuses it.

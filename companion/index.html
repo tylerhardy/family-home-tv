@@ -320,9 +320,18 @@ button.week-row { width: 100%; min-height: 0; background: none; border: 0; borde
     <div class="sub" id="health-sub"></div>
   </section>
 
+  <section data-tab="tv" aria-labelledby="h-versions">
+    <h2 id="h-versions">Versions</h2>
+    <div><div class="row"><span>TV</span><strong id="ver-tv">–</strong></div>
+    <div class="row"><span>Companion app</span><strong id="ver-page">–</strong></div>
+    <div class="row"><span>Update</span><strong id="ver-offer">–</strong></div></div>
+    <div class="sub" id="ver-sub"></div>
+    <button id="update-tv" hidden style="margin-top:8px">Update the TV</button>
+  </section>
+
   <section data-tab="tv" aria-labelledby="h-look">
     <h2 id="h-look">Look and standby</h2>
-    <div class="row"><span>This page</span><div class="chips" id="page-theme" role="group" aria-label="This page's look">
+    <div class="row"><span>This device</span><div class="chips" id="page-theme" role="group" aria-label="This device's look">
       <button data-theme-pick="">Auto</button><button data-theme-pick="light">Light</button><button data-theme-pick="dark">Dark</button></div></div>
     <div class="row"><label for="look">TV theme</label><select id="look"></select></div>
     <div class="row"><label for="relock_minutes">Relock after standby</label>
@@ -382,7 +391,7 @@ const OWN = new Set(["Home", "PIN screen", "Parent area"]);
 // Lines a parent acts on or wants to know; the rest (each app opened, titles, screen off) under Everything.
 const HEALTH = { gate: "PIN gatekeeper", homekey: "Home button", media: "Show titles", perm: "Self-repair permission",
   home: "Home screen", pin: "Parent PIN" };
-const IMPORTANT = new Set(["asked", "allow", "deny", "unlock", "parent", "lockout", "lock", "free", "msg", "cmd", "sleep", "volmax", "who", "remote", "pin", "health"]);
+const IMPORTANT = new Set(["asked", "allow", "deny", "unlock", "parent", "lockout", "lock", "free", "msg", "cmd", "sleep", "volmax", "who", "remote", "pin", "health", "update"]);
 
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2500); }
 function localDate(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
@@ -717,6 +726,7 @@ function render() {
     : "None set up. The server sends them through ntfy or Discord (companion/README.md).";
   $("alert-test").hidden = !ch.length;
   renderHealth(st2);
+  renderVersions(st2, doc.versions);
   $("conn-seen").textContent = tv.seen ? ago(tv.seen) : "never";
   $("conn-changed").textContent = doc.updated ? ago(doc.updated) + (doc.by ? " · " + (doc.by === "tv" ? "on the TV" : doc.by) : "") : "never";
 }
@@ -771,11 +781,27 @@ function logText(e) {
     case "pin": return "New parent PIN set from the phone" + who;
     case "health": return e.off ? "TV health: off now: " + e.off.map(x => HEALTH[x] || x).join(", ")
       : "TV health: back on: " + (e.on || []).map(x => HEALTH[x] || x).join(", ");
+    case "update": return e.done ? "TV updated to " + e.done : "TV update to " + e.asked + " asked" + who;
     case "volmax": return (e.v ? "Volume limit " + e.v : "Volume limit removed") + who;
     default: return e.k;
   }
 }
 // TV health, as the TV last reported it: what keeps the rules working, on or off. An older launcher sends none.
+// Which launcher the TV runs (it reports it from 1.3.1), the companion app's version, and any build waiting.
+function renderVersions(st, v) {
+  v = v || {};
+  const tv = st && st.version, offer = v.offer;
+  $("ver-tv").textContent = tv || (st ? "1.3.0 or older" : "not reported yet");
+  $("ver-page").textContent = v.page || "–";
+  const waiting = offer && !(st && st.code && st.code >= offer.code);
+  $("ver-offer").textContent = waiting ? offer.name + " is ready" : "Up to date";
+  $("ver-offer").style.color = waiting ? "var(--warn)" : "";
+  $("update-tv").hidden = !waiting;
+  $("ver-sub").textContent = waiting
+    ? "Update the TV installs it the next time the TV is off or showing Home, so it never stops a show. "
+      + "The log and the alerts say when it's done. Or on the TV: Parent area, This TV."
+    : "The companion app offers new TV builds; Update the TV installs them.";
+}
 function renderHealth(st) {
   const box = $("health-list"); box.replaceChildren();
   const off = st && Array.isArray(st.health) ? st.health : null;
@@ -895,6 +921,14 @@ function renderActivity() {
   $("log-more").hidden = logDays >= 8 || !ev.some(e => e.t * 1000 < cut.getTime());
 }
 $("log-more").onclick = () => { logDays = 8; renderActivity(); };
+$("update-tv").onclick = async () => {
+  const b = $("update-tv"); b.disabled = true;
+  try {
+    const r = await fetch("api/update-tv", { method: "PUT", headers: { "Content-Type": "application/json" }, body: "{}" });
+    const j = await r.json();
+    toast(r.ok ? "Sent. The TV updates when it's off or on Home." : (j.error || "Couldn't ask the TV"));
+  } catch (_) { toast("The companion app's server didn't answer"); } finally { setTimeout(() => b.disabled = false, 10000); }
+};
 $("alert-test").onclick = async () => {
   const b = $("alert-test"); b.disabled = true;
   try {
@@ -903,7 +937,7 @@ $("alert-test").onclick = async () => {
     if (!r.ok) { toast(j.error || "Couldn't send it"); return; }
     const bad = Object.entries(j.sent || {}).filter(([, e]) => e);
     toast(j.note || (bad.length ? bad.map(([c, e]) => c + ": " + e).join("; ") : "Sent: check your phone"));
-  } catch (_) { toast("The page's server didn't answer"); } finally { setTimeout(() => b.disabled = false, 10000); }
+  } catch (_) { toast("The companion app's server didn't answer"); } finally { setTimeout(() => b.disabled = false, 10000); }
 };
 for (const b of $("log-filter").children) b.onclick = () => { logFilter = b.dataset.f; renderActivity(); };
 async function loadActivity() {

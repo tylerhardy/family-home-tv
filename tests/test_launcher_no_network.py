@@ -60,9 +60,11 @@ SHIPPED = {
 # parent settings with the household's own server over HTTPS, so the launcher asks for INTERNET, and WAKE_LOCK
 # to finish a sync with the screen off. The updater (FamilyUpdate.java) fetches a new launcher from that same
 # server, or, unpaired and only when a parent presses Check for updates, from this project's GitHub releases,
-# and asks REQUEST_INSTALL_PACKAGES to hand it to Android's installer, which asks again on screen. Nothing else
+# and asks REQUEST_INSTALL_PACKAGES to hand it to Android's installer (with UPDATE_PACKAGES_WITHOUT_USER_ACTION,
+# Android 12+ installs the launcher's own update without its prompt once the launcher installed itself before). Nothing else
 # may reach the network; the checks below still hold for every other file and every other permission.
-FAMILY_PERMISSIONS = {INTERNET, "android.permission.WAKE_LOCK", "android.permission.REQUEST_INSTALL_PACKAGES"}
+FAMILY_PERMISSIONS = {INTERNET, "android.permission.WAKE_LOCK", "android.permission.REQUEST_INSTALL_PACKAGES",
+                      "android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION"}
 FAMILY_NETWORK_SOURCES = {"FamilyCompanion.java", "FamilyUpdate.java"}
 
 # The shapes a network connection is opened with, in plain Java and in the libraries that wrap it. A

@@ -1,7 +1,7 @@
 # Parent guide
 
 How the family launcher works from day to day, once it is installed ([install guide](README.md)). Everything
-here is in the **Parent** tile on the TV, behind the PIN, and on the parent page if you run one.
+here is in the **Parent** tile on the TV, behind the PIN, and in the companion app if you run one.
 
 ## The first time
 
@@ -29,32 +29,32 @@ here is in the **Parent** tile on the TV, behind the PIN, and on the parent page
 - **Daily limits** give an app a number of minutes a day, counted while it is on screen. The TV warns before they
   run out; after that, the app asks for the PIN until midnight, even an Always open app. Typing the PIN lets it run on
   for that visit. An input tile (a console, say) can have a limit too, counted while that input is on screen. An app
-  with a limit shows what is left on its Home tile, and **+15** and **+30** on the page give
+  with a limit shows what is left on its Home tile, and **+15** and **+30** in the companion app give
   more for today only, which opens the app again if it was covered.
 - **Ask a parent**: on the PIN screen, a child can press it instead of guessing, and picks why: homework done, chores
-  done, to watch with a grown-up, or just asking. The request and the reason appear on the parent page, and you
+  done, to watch with a grown-up, or just asking. The request and the reason appear in the companion app, and you
   allow it from your phone. With alerts set up (ntfy or Discord, see `companion/README.md`), your
   phone buzzes too, and again if someone types the wrong PIN too often. On Sunday evenings the same channel gets
   a summary of the week: screen time, the top apps and the busiest day.
   If the TV is on but the launcher stops reporting (a firmware update can turn it off), the same channel says so.
-- **Home Assistant**, if you run it: the page's server can show what is on and today's screen time there, and
+- **Home Assistant**, if you run it: the companion app's server can show what is on and today's screen time there, and
   lock the TV or grant free time from an automation (`companion/home-assistant.yaml`).
 
 ## Children's profiles
 
 One set of rules for everyone is the default, and nothing changes until you add a child. Add one under
-**Children** in the Parent area, or with **+ Add a child** on the page's Rules tab. Up to six children.
+**Children** in the Parent area, or with **+ Add a child** in the companion app's Rules tab. Up to six children.
 
 - **Each child has their own** app locks, bedtime hours, daily limits (with their own minutes used) and input
   PINs. A new child starts as a copy of the household's rules, so adding one never loosens anything; then change
-  theirs. Pick whose rules you are changing with **Rules for** on the TV, or the names on the page's Rules tab.
+  theirs. Pick whose rules you are changing with **Rules for** on the TV, or the names in the companion app's Rules tab.
 - **Shared by everyone:** free time and Free time now, Lock TV now, whether bedtime is on, the skip and the
   dimming, the volume limit, the theme and the PIN.
 - **Who's watching?** When the TV wakes after a standby as long as the relock time, it shows the children's names
   and **Everyone**. A child picks their own name; there is no PIN for it, so a child could pick a sibling's. A
-  **Who's watching** tile on Home changes it later, and so does the page's Now tab.
+  **Who's watching** tile on Home changes it later, and so does the companion app's Now tab.
 - **Everyone, or nobody picked**, uses the household's rules: the ones you set with **Rules for: Everyone**.
-- The page's **Activity** tab shows each child's screen time apart, the weekly summary lists it by child, and Ask
+- The companion app's **Activity** tab shows each child's screen time apart, the weekly summary lists it by child, and Ask
   a parent says which child is asking.
 
 An app opened with the PIN stays open through a short standby, so a quick press of the power button doesn't lock
@@ -62,9 +62,9 @@ the film. After a longer one it asks again: **Relock after standby** sets how lo
 
 Wrong PINs lock the keypad for 1 minute, then 2, then 4, then 5 minutes at a time.
 
-## The parent page
+## The companion app
 
-The page does what the Parent tile does, from your phone, plus a few things only a phone can:
+The companion app does what the Parent tile does, from your phone, plus a few things only a phone can:
 
 | Tab | What it has |
 |---|---|
@@ -78,25 +78,31 @@ On a phone, **Add to Home Screen** makes it an app icon.
 
 ## Updates
 
-Parent area, This TV shows the launcher's version. When a newer one is offered, the row reads **Update to** that
-version: press it, then **Install** on the TV's own prompt. Nothing installs without both presses. A paired TV gets
-updates from the parent page (whoever runs it puts them there with `family/tools/offer-update.sh`); an unpaired one
-from this project's releases, only when you press Check for updates. The first time, the TV may say the launcher isn't allowed to install apps: allow it once
-in Settings, Apps, Special app access, Install unknown apps, or run `family/tools/setup.sh`, which does it.
+The companion app's TV tab, Versions, shows the version the TV runs and whether an update is waiting. Press **Update
+the TV** there: the TV installs it the next time it is off or showing Home, so it never stops a show, and the log and
+the alerts say when it's done. On the TV, Parent area, This TV does the same: the row reads **Update to** a newer
+version when one is offered. Android asks on the TV the first time the launcher updates itself; after that it installs
+without asking. Each update is checked against its checksum and the launcher's own signing key, so only a build
+signed like the one installed goes on.
+
+A paired TV gets updates from the companion app (whoever runs it puts them there with `family/tools/offer-update.sh`);
+an unpaired one from this project's releases, only when you press Check for updates. The first time, the TV may say
+the launcher isn't allowed to install apps: allow it once in Settings, Apps, Special app access, Install unknown apps,
+or run `family/tools/setup.sh`, which does it.
 
 ## When something is off
 
 - **Check TV health first.** Parent area, This TV, TV health lists what keeps the rules working and whether each part
-  is on; the page's TV tab shows the same, and the alerts, if set up, say when something goes off. **Fix** turns the
+  is on; the companion app's TV tab shows the same, and the alerts, if set up, say when something goes off. **Fix** turns the
   PIN gatekeeper, the Home button and show titles back on from the TV itself.
 - **The PIN isn't asked any more.** A firmware update can turn the launcher's services off. Opening Home turns them
   back on, and so does Fix in TV health; if neither does, run `family/tools/check.sh --fix` from a computer (it
   needs ADB).
-- **The page says the TV was last seen a while ago.** The TV is off, in deep standby, or off the network. The TV
-  itself keeps working without the page.
-- **Forgot the PIN.** On the parent page, TV tab, Parent PIN: type a new one twice and press Set the PIN. The TV
-  must be on; it says on screen that the PIN changed, the page's log records it, and the alerts, if set up, tell
-  every parent. The rules stay as they are. Without the page: from a computer with ADB, clear the launcher's data
+- **The companion app says the TV was last seen a while ago.** The TV is off, in deep standby, or off the network. The TV
+  itself keeps working without the companion app.
+- **Forgot the PIN.** In the companion app, TV tab, Parent PIN: type a new one twice and press Set the PIN. The TV
+  must be on; it says on screen that the PIN changed, the companion app's log records it, and the alerts, if set up, tell
+  every parent. The rules stay as they are. Without the companion app: from a computer with ADB, clear the launcher's data
   (`tools/tv.py 'pm clear com.gathin.tvhome'`) and run `family/tools/setup.sh` again, which turns its services back
-  on. Then set a new PIN in the Parent tile. Clearing the data also forgets the rules and the pairing with the page, so set those again
+  on. Then set a new PIN in the Parent tile. Clearing the data also forgets the rules and the pairing with the companion app, so set those again
   (`family/tools/companion-pair.sh`).

@@ -1,6 +1,6 @@
-# Family Home TV parent page
+# Family Home TV companion app
 
-The parent page from [companion/](https://github.com/tylerhardy/family-home-tv/tree/main/companion), run by Home
+The companion app from [companion/](https://github.com/tylerhardy/family-home-tv/tree/main/companion), run by Home
 Assistant. It listens on port 8765 with its own password login.
 
 1. Set **parent_password** (8 characters or more) and, for the remote, **tv_ip**. Start the add-on.

@@ -1,5 +1,5 @@
 name: Something doesn't work
-description: The PIN, free time, input tiles, the Parent area or the parent page doing something it shouldn't.
+description: The PIN, free time, input tiles, the Parent area or the companion app doing something it shouldn't.
 labels: [bug]
 body:
   - type: input
@@ -27,6 +27,6 @@ body:
     attributes:
       label: Output, if you have it
       description: |
-        `family/tools/check.sh` output, or the parent page's server log. Remove your TV's IP and MAC address,
+        `family/tools/check.sh` output, or the companion app's server log. Remove your TV's IP and MAC address,
         account names and tokens first.
       render: text

@@ -75,6 +75,9 @@ import atvremote
 
 HERE = Path(__file__).resolve().parent
 VERSION_NAME = re.compile(r"^[0-9][0-9A-Za-z.+-]{0,39}$")
+# This page's own version, shown on its TV tab. A release bumps it with the add-on's (tests check they match).
+PAGE_VERSION = "1.3.2"
+FIRST_REMOTE_UPDATE = 110302   # the first launcher that knows the update command
 PKG = re.compile(r"^[A-Za-z0-9_.]{1,200}(/[A-Za-z0-9_.$]{1,200})?$")
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 ACCESS = ("pin", "free", "open")
@@ -552,10 +555,11 @@ class Notifier:
     NTFY_URL is the topic URL, such as https://ntfy.sh/a-long-random-topic, and NTFY_TOKEN_FILE optionally names a
     file holding an access token. NOTIFY_EVENTS picks what is sent: ask (a child pressed Ask a parent), lockout
     (too many wrong PINs), weekly (the summary WEEKLY_SUMMARY schedules) and silent (the remote sees the screen on
-    but the launcher has stopped reporting, so the PIN may be off), pin (a new PIN was set from the page) and health
-    (the TV reports a protection newly off); all six by default.
+    but the launcher has stopped reporting, so the PIN may be off), pin (a new PIN was set from the companion app),
+    health (the TV reports a protection newly off) and update (the TV reports a new launcher version); all seven
+    by default.
     """
-    EVENTS = ("ask", "lockout", "weekly", "silent", "pin", "health")
+    EVENTS = ("ask", "lockout", "weekly", "silent", "pin", "health", "update")
 
     def __init__(self, discord=None, ntfy=None, ntfy_token=None, page=None, events=EVENTS):
         self.discord, self.ntfy, self.ntfy_token, self.page = discord, ntfy, ntfy_token, page
@@ -571,7 +575,7 @@ class Notifier:
 
     def test(self):
         """A test alert from the page, whatever NOTIFY_EVENTS says, sent now: {channel: None, or what went wrong}."""
-        return self._post("Test alert", "Alerts from the TV's parent page reach this channel.", 3, ("white_check_mark",))
+        return self._post("Test alert", "Alerts from the TV's companion app reach this channel.", 3, ("white_check_mark",))
 
     def _post(self, title, text, priority, tags):
         page = self.page if self.page and self.page.startswith("http") else None
@@ -825,6 +829,8 @@ class Handler(BaseHTTPRequestHandler):
     activity = None
     status = None                 # the TV's last report, plus "seen" (epoch s) and "since" (when the app came up)
     health_off = None             # the TV health ids last reported off; an alert goes out for each newly off
+    tv_code = None                # the launcher version code last reported; a change is logged and alerted
+    update_asked = 0.0            # when the app last asked the TV to update
     update_dir = None             # DATA/update: a launcher build offered to the TV (update_offer)
     seen_saved = 0.0              # when tv.seen was last written to disk
     command = None                # {"id", "action", "value", "at", "state": waiting|done|failed, "error"}
@@ -1037,12 +1043,18 @@ class Handler(BaseHTTPRequestHandler):
         return {k: sn.get(k) for k in ("id", "state", "protected", "label", "error")} | {
             "at": dt.datetime.fromtimestamp(sn["at"], dt.timezone.utc).isoformat(timespec="seconds")}
 
+    @staticmethod
+    def versions():
+        """This page's version and the launcher build it offers the TV, if any (name and code only)."""
+        offer = update_offer(Handler.update_dir)
+        return {"page": PAGE_VERSION, "offer": {"name": offer["name"], "code": offer["code"]} if offer else None}
+
     def public_status(self):
         st = Handler.status
         if not st:
             return None
         out = {k: st.get(k) for k in ("screen", "pkg", "label", "title", "sub", "playing", "volume", "muted", "used",
-                                      "used_by", "profile", "who", "health")}
+                                      "used_by", "profile", "who", "health", "version", "code")}
         iso = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat(timespec="seconds")
         out["seen"], out["since"] = iso(st["seen"]), iso(st["since"])
         out["stale"] = time.time() - st["seen"] > STALE_S
@@ -1156,7 +1168,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, dict(self.store.doc, own_login=not self.auth.trust_proxy,
                                           ask=self.asks.public(time.time()), message=last,
                                            status=self.public_status(), snap=self.public_snap(), command=cmd,
-                                           remote=self.remote_state(), alerts=self.notifier.channels()))
+                                           remote=self.remote_state(), alerts=self.notifier.channels(),
+                                           versions=self.versions()))
         if path == "/api/remote":
             return self.send(200, self.remote_state())
         if path == "/api/activity":
@@ -1255,7 +1268,7 @@ class Handler(BaseHTTPRequestHandler):
         if not sid or n > SNAP_MAX:
             return self.send(400, {"error": "id, and at most 4 MB"})
         body = self.rfile.read(n) if n else b""
-        err = re.search(r"[?&]error=([A-Za-z0-9_ .%-]{1,80})", self.path)
+        err = re.search(r"[?&]error=([A-Za-z0-9_ .%+-]{1,240})", self.path)   # form-encoded: + is a space
         with LOCK:
             sn = self.snap_live()
             if not sn or sn["id"] != int(sid.group(1)):
@@ -1265,7 +1278,7 @@ class Handler(BaseHTTPRequestHandler):
                           protected=self.headers.get("X-Protected") == "1",
                           label=short(urllib.parse.unquote(self.headers.get("X-Label", "")), 80))
             else:
-                sn.update(state="failed", error=urllib.parse.unquote(err.group(1)) if err else "no image")
+                sn.update(state="failed", error=short(urllib.parse.unquote_plus(err.group(1)), 80) if err else "no image")
             self.activity.add("snap", ok=sn["state"] == "ready")
         return self.send(200, {"ok": True})
 
@@ -1324,8 +1337,28 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     self.activity.add("pin", by=by)
                 self.notifier.send("pin", "The TV's PIN was changed",
-                                   "A new parent PIN was set from the parent page" + (f" by {by}." if by else "."),
+                                   "A new parent PIN was set from the companion app" + (f" by {by}." if by else "."),
                                    priority=4, tags=("key",))
+                return self.send(200, {"id": cid})
+            if path == "/api/update-tv":
+                offer = update_offer(Handler.update_dir)
+                if not offer:
+                    raise ValueError("no update is offered")
+                st = Handler.status
+                if st and st.get("code") and st["code"] >= offer["code"]:
+                    raise ValueError("the TV already runs " + (st.get("version") or "it"))
+                if not (st and st.get("code") and st["code"] >= FIRST_REMOTE_UPDATE):
+                    # An older launcher doesn't know the command; its first update goes through the TV.
+                    raise ValueError("the TV's launcher is too old to update from here: on the TV, Parent area, This TV")
+                now_s = time.time()
+                with LOCK:
+                    if now_s - Handler.update_asked < 10:
+                        raise ValueError("one update request every 10 seconds")
+                    Handler.update_asked = now_s
+                cid = self.queue_command("update", offer["name"], log=False)
+                by = self.who()
+                with LOCK:
+                    self.activity.add("update", asked=offer["name"], by=by)
                 return self.send(200, {"id": cid})
             if path == "/api/alert-test":
                 now_s = time.time()
@@ -1388,7 +1421,7 @@ class Handler(BaseHTTPRequestHandler):
                 if ping:
                     why = f" ({reason})" if reason else ""
                     self.notifier.send("ask", f"{who} is asking for a parent" if who else "The TV is asking for a parent",
-                                       f"{label}{why}: allow it or not on the page.", priority=4, tags=("tv",))
+                                       f"{label}{why}: allow it or not in the companion app.", priority=4, tags=("tv",))
                 return self.send(200, {"ok": True})
             if path == "/tv/settings":
                 if not self.tv_ok():
@@ -1421,6 +1454,17 @@ class Handler(BaseHTTPRequestHandler):
                 st["profile"] = prof if isinstance(prof, str) and PROFILE_ID.match(prof) else None
                 h = data.get("health")   # absent from a launcher older than TV health
                 st["health"] = sorted({x for x in h if x in HEALTH}) if isinstance(h, list) else None
+                v, code = data.get("version"), data.get("code")   # absent from a launcher older than 1.3.1
+                st["version"] = v if isinstance(v, str) and VERSION_NAME.match(v) else None
+                st["code"] = code if isinstance(code, int) and not isinstance(code, bool) and 0 < code < 2**31 else None
+                updated = st["code"] and Handler.tv_code and st["code"] != Handler.tv_code
+                if st["code"]:
+                    Handler.tv_code = st["code"]
+                if updated:
+                    with LOCK:
+                        self.activity.add("update", done=st["version"])
+                    self.notifier.send("update", "The TV's launcher updated",
+                                       f"The TV now runs {st['version'] or 'a new version'}.", 3, ("arrow_up",))
                 t = time.time()
                 with LOCK:
                     names = {p["id"]: p["name"] for p in self.store.doc["settings"].get("profiles") or []}

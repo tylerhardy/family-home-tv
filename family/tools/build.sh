@@ -9,7 +9,7 @@ HOUSEHOLD=()
 # The signing key in work/signing (gitignored) when there is one, so each build installs over the last;
 # otherwise the build image's own debug key.
 [ -z "${HOST_KEY_DIR:-}" ] && [ -d work/signing ] && export HOST_KEY_DIR=$PWD/work/signing
-# FAMILY_VERSION=1.3.0 names the build and numbers it as release.yml does, so an update offered by the parent page
+# FAMILY_VERSION=1.3.0 names the build and numbers it as release.yml does, so an update offered by the companion app
 # (family/tools/offer-update.sh) is newer than what the TV runs.
 VERSION=()
 if [ -n "${FAMILY_VERSION:-}" ]; then

@@ -30,7 +30,7 @@ final class FamilyPin {
         return true;
     }
 
-    /** A stored hash as hash() writes it, the shape the parent page sends for a new PIN (server.py pin_hash):
+    /** A stored hash as hash() writes it, the shape the companion app sends for a new PIN (server.py pin_hash):
      *  iterations of at least ITERATIONS, a 16-byte salt and a 32-byte key. */
     static boolean validHash(String stored) {
         if (stored == null) return false;

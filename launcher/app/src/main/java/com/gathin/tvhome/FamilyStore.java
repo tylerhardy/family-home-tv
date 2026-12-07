@@ -224,7 +224,7 @@ final class FamilyStore {
                 .putInt(ATTEMPTS, 0).putLong(LOCKED_AT, 0).putInt(LOCKOUTS, 0).apply();
     }
 
-    /** A new PIN from the parent page, already hashed there (FamilyPin.validHash); clears any lockout. */
+    /** A new PIN from the companion app, already hashed there (FamilyPin.validHash); clears any lockout. */
     void setPinHash(String stored, int length) {
         prefs.edit().putString(PIN_HASH, stored).putInt(PIN_LENGTH, length)
                 .putInt(ATTEMPTS, 0).putLong(LOCKED_AT, 0).putInt(LOCKOUTS, 0).apply();

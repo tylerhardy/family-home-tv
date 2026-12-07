@@ -2,14 +2,14 @@
 
 <p align="center">
   A clean, ad-free home screen for Android TV and Google TV, with a parent PIN, free-time hours<br>
-  and an optional parent page for your phone. No subscription and no cloud account.
+  and an optional companion app for your phone. No subscription and no cloud account.
 </p>
 
 <p align="center">
   <a href="https://github.com/tylerhardy/family-home-tv/releases/latest">Download</a> ·
   <a href="https://github.com/tylerhardy/family-home-tv/blob/main/family/README.md">Install guide</a> ·
   <a href="https://github.com/tylerhardy/family-home-tv/blob/main/family/GUIDE.md">Parent guide</a> ·
-  <a href="https://github.com/tylerhardy/family-home-tv/blob/main/companion/README.md">Parent page</a>
+  <a href="https://github.com/tylerhardy/family-home-tv/blob/main/companion/README.md">Companion app</a>
 </p>
 
 <p align="center">
@@ -36,16 +36,16 @@
   without typing the PIN in front of them. Alerts arrive through [ntfy](https://ntfy.sh) or Discord, with a
   weekly summary of screen time on Sunday evenings.
 - **Home Assistant** (optional): sensors for what is on and today's screen time, a Lock switch, and free time or a
-  message to the screen from an automation. The parent page also installs as a Home Assistant add-on.
-- **A parent page for your phone** (optional, self-hosted): what is on now, the rules, a week of screen time,
+  message to the screen from an automation. The companion app also installs as a Home Assistant add-on.
+- **A companion app for your phone** (optional, self-hosted): what is on now, the rules, a week of screen time,
   messages to the screen, a volume limit, a sleep timer and a full remote.
 - **TV health.** The Parent area lists what keeps the rules working (the PIN gatekeeper, the Home button, show
-  titles) and turns a part back on with Fix; the parent page shows the same and alerts when one goes off.
+  titles) and turns a part back on with Fix; the companion app shows the same and alerts when one goes off.
 - **Updates from the TV.** Parent area, This TV, Check for updates, then Install on the TV's own prompt. The update
-  comes from your parent page if you run one, or from this project's releases, checked against its checksum and
+  comes from your companion app if you run one, or from this project's releases, checked against its checksum and
   signing key.
 
-The TV keeps working when the page is down: its own Parent area, behind the PIN, does everything the page does
+The TV keeps working when the companion app is down: its own Parent area, behind the PIN, does everything the companion app does
 except the remote.
 
 ## On the TV
@@ -67,7 +67,7 @@ except the remote.
   </tr>
 </table>
 
-## The parent page
+## The companion app
 
 <table>
   <tr>
@@ -81,7 +81,7 @@ except the remote.
   </tr>
 </table>
 
-The page is a small Python server you run at home, on anything that runs Docker or Python: a NAS, a Raspberry Pi,
+The companion app is a small Python server you run at home, on anything that runs Docker or Python: a NAS, a Raspberry Pi,
 a home server. Nothing goes to anyone else's cloud. It has its own password login, or sits behind Authelia or
 another single sign-on proxy.
 
@@ -98,8 +98,8 @@ another single sign-on proxy.
 2. **Install** with `family/tools/guided-setup.sh`, which walks you through it, or `family/tools/setup.sh`: it installs the launcher, turns on its services, turns off the TV's ad
    home screen and reads it all back. Use the signed APK from [Releases](https://github.com/tylerhardy/family-home-tv/releases)
    or build your own. The [install guide](https://github.com/tylerhardy/family-home-tv/blob/main/family/README.md) has the details.
-3. **Open the Parent tile** and set the PIN. Pick the apps, the hours and the input tiles there, or on the page.
-4. **Optional: run the parent page** with Docker (`companion/docker-compose.yml`) and pair the TV to it.
+3. **Open the Parent tile** and set the PIN. Pick the apps, the hours and the input tiles there, or in the companion app.
+4. **Optional: run the companion app** with Docker (`companion/docker-compose.yml`) and pair the TV to it.
 
 Every change it makes on the TV can be undone: `family/tools/restore-stock.sh` puts the TV back as it shipped.
 
@@ -108,7 +108,7 @@ Every change it makes on the TV can be undone: `family/tools/restore-stock.sh` p
 The launcher only talks to your own server, and only if you set one up; without it, nothing reaches the network
 unless a parent presses Check for updates, which asks GitHub for this project's latest release.
 It reads which app is in front and the title its player reports, never the picture, except for a snapshot a
-parent asks for from the page. It has no analytics, ads or accounts of its own. The TV's own software is a
+parent asks for from the companion app. It has no analytics, ads or accounts of its own. The TV's own software is a
 separate matter: the debloat list turns off the vendor's preloads, and a DNS blocker such as Pi-hole helps with
 the rest.
 
@@ -121,5 +121,5 @@ with what you find, good or bad.
 ## Credits
 
 A fork of [CleanYourTV](https://github.com/Gathin23/cleanyourtv) by Gathin, which does the debloating and the
-launcher itself; its README is [here](https://github.com/tylerhardy/family-home-tv/blob/main/README.md). The page's remote speaks the Android TV Remote protocol v2, with
+launcher itself; its README is [here](https://github.com/tylerhardy/family-home-tv/blob/main/README.md). The companion app's remote speaks the Android TV Remote protocol v2, with
 message layouts from [androidtvremote2](https://github.com/tronikos/androidtvremote2). MIT license.

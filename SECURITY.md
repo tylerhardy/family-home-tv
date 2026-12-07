@@ -17,7 +17,7 @@ Please include what is affected, the steps to reproduce it, and what an attacker
   TV without it.
 - The launcher reaching anything on the network other than the household's own server, or exposing data to other
   apps on the TV.
-- The parent page (`companion/`): a way in without the password or the proxy's login, a way for the TV's token to
+- The companion app (`companion/`): a way in without the password or the proxy's login, a way for the TV's token to
   do more than the `/tv/` routes allow, or a cross-site request it acts on.
 - The tools under `family/tools/` running commands on the TV that their usage line doesn't describe.
 

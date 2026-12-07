@@ -17,7 +17,7 @@ import java.util.List;
 
 /**
  * family: TV health, what keeps the rules working and whether it is on. The Parent area lists it with a Fix, and the
- * gatekeeper reports what is off to the parent page, which alerts on a change. Each check reads the system's own
+ * gatekeeper reports what is off to the companion app, which alerts on a change. Each check reads the system's own
  * settings, so a protection turned off in Settings, by a force stop, or by a firmware update shows here.
  *
  * Fix needs WRITE_SECURE_SETTINGS (granted once over ADB at setup): it puts the gatekeeper, the Home-button helper

@@ -69,7 +69,20 @@ final class FamilyGate {
         FamilyParentActivity.closeSession();
     }
 
+    /** Android's installer while it shows this launcher's own update, and until when: Home ending every unlock
+     *  (backHome) mustn't end this, as the installer opens through a trampoline that briefly brings Home back. */
+    private static final java.util.Map<String, Long> installerPass = new java.util.HashMap<>();
+
+    static synchronized void passInstaller(String pkg, long ms) {
+        installerPass.put(pkg, System.currentTimeMillis() + ms);
+    }
+
     static synchronized boolean isUnlocked(Context ctx, String pkg) {
+        Long pass = installerPass.get(pkg);
+        if (pass != null) {
+            if (System.currentTimeMillis() < pass) return true;
+            installerPass.remove(pkg);
+        }
         expireAfterStandby(ctx);
         Long end = until.get(pkg);
         if (end != null && System.currentTimeMillis() >= end) revoke(pkg);

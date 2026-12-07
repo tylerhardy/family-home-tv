@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.IntentFilter;
 import android.database.ContentObserver;
 import android.graphics.Color;
@@ -101,6 +102,8 @@ public class FamilyGuardService extends AccessibilityService {
     };
 
     private int ticks;
+    /** An update the companion app asked for, waiting for the TV to be off or on Home (the command's id), or -1. */
+    private long updateCmd = -1;
 
     private final BroadcastReceiver screen = new BroadcastReceiver() {
         @Override
@@ -110,6 +113,7 @@ public class FamilyGuardService extends AccessibilityService {
             if (Intent.ACTION_SCREEN_OFF.equals(i.getAction())) {
                 FamilyGate.screenOff();
                 FamilyParentActivity.closeSession();
+                handler.postDelayed(FamilyGuardService.this::tryUpdate, 2_000);
             } else {
                 // After a standby as long as the relock time, whoever was watching may not be: back to the
                 // household's rules, and the children's names on screen if there are profiles.
@@ -162,6 +166,26 @@ public class FamilyGuardService extends AccessibilityService {
         return ((android.os.PowerManager) getSystemService(POWER_SERVICE)).isInteractive();
     }
 
+    /**
+     * The update the companion app asked for, once nobody is watching: the screen is off, or Home is in front with no
+     * app open. Installing restarts the launcher and with it this service, so it never cuts into a show.
+     */
+    private void tryUpdate() {
+        if (updateCmd < 0) return;
+        if (screenOn() && !(getPackageName().equals(frontPkg) && visitPkg == null)) {
+            Log.i(TAG, "update waits for the TV to be off or on Home");
+            return;
+        }
+        long id = updateCmd;
+        updateCmd = -1;
+        if (!FamilyUpdate.allowed(this)) {
+            done(id, false, getString(R.string.family_update_not_allowed_short));
+            return;
+        }
+        Log.i(TAG, "update starts");
+        FamilyUpdate.install(this, err -> done(id, err == null, err));
+    }
+
     /** A page command. Parent-initiated, so an input opens without the PIN. Answers the page with the outcome. */
     private void runCommand(long id, String action, String value) {
         Log.i(TAG, "command " + action + (value == null || "pin".equals(action) ? "" : " " + value));
@@ -169,6 +193,10 @@ public class FamilyGuardService extends AccessibilityService {
         int ui = android.media.AudioManager.FLAG_SHOW_UI;
         try {
             switch (action) {
+                case "update":
+                    updateCmd = id;
+                    tryUpdate();
+                    return;
                 case "home":
                     performGlobalAction(GLOBAL_ACTION_HOME);
                     done(id, true, null);
@@ -225,7 +253,7 @@ public class FamilyGuardService extends AccessibilityService {
                     done(id, true, null);
                     break;
                 }
-                case "pin": {      // a forgotten PIN reset from the parent page: "length:iterations:salt:hash"
+                case "pin": {      // a forgotten PIN reset from the companion app: "length:iterations:salt:hash"
                     int colon = value == null ? -1 : value.indexOf(':');
                     int length = colon > 0 ? Integer.parseInt(value.substring(0, colon)) : 0;
                     String stored = colon > 0 ? value.substring(colon + 1) : null;
@@ -417,6 +445,8 @@ public class FamilyGuardService extends AccessibilityService {
             }
             if (by.length() > 0) j.put("used_by", by);
             j.put("health", FamilyHealth.off(this));   // what is off (TV health), for the page and its alert
+            j.put("version", FamilyUpdate.installedName(this));   // which launcher runs, for the page's TV tab
+            j.put("code", FamilyUpdate.installedCode(this));
             String s = j.toString();
             long now = android.os.SystemClock.elapsedRealtime();
             if (s.equals(lastStatus) && now - lastStatusAt < 60_000) return;
@@ -561,6 +591,16 @@ public class FamilyGuardService extends AccessibilityService {
         wasBedtime = new FamilyStore(this).policy().bedtimeNow(ZonedDateTime.now());
         handler.postDelayed(tick, TICK_MS);
         handler.postDelayed(this::learnFront, 1_000);
+        // An update ends every task of ours, Home included, so the TV would wake to whatever app was open before,
+        // behind the PIN. It only installs from Home or with the screen off, so Home is where it was.
+        SharedPreferences seen = getSharedPreferences("family_guard", MODE_PRIVATE);
+        long code = FamilyUpdate.installedCode(this), last = seen.getLong("code", code);
+        seen.edit().putLong("code", code).apply();
+        if (code != last) {
+            Log.i(TAG, "updated from " + last + "; back to Home");
+            startActivity(new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP));
+        }
         Log.i(TAG, "connected; TV input reads " + currentDeviceId());
     }
 
@@ -596,6 +636,8 @@ public class FamilyGuardService extends AccessibilityService {
                 visitPkg = null;
                 channelSeen = false;
             }
+            // A waiting update goes once Home or its idle clock is in front with no app open (tryUpdate checks).
+            if (updateCmd >= 0) handler.postDelayed(this::tryUpdate, 2_000);
             if (cls == null || !cls.startsWith(getPackageName())) return;   // a popup inside our app
         } else if (visitPkg != null && !visitPkg.equals(pkg)) {
             boolean handoff = FamilyGate.grantedWithin(visitPkg, HANDOFF_MS);
