@@ -2,7 +2,8 @@
 # Puts the family setup on the TV: after a factory reset, after restore-stock.sh, or on a replacement 85QM7K.
 # Each step is one upstream tool or one setting, in this order:
 #   1. install the launcher (the build in launcher/app/build/outputs, or the APK given)
-#   2. let it repair its own services (WRITE_SECURE_SETTINGS) and turn on the gatekeeper and key helper
+#   2. let it repair its own services (WRITE_SECURE_SETTINGS) and turn on the gatekeeper and key helper, and let
+#      it install its own updates (Parent area, This TV; Android still asks on screen before each one)
 #   3. debloat (family/lists/85qm7k-debloat.txt), then hand Home over (family/lists/85qm7k-home.txt)
 #   4. family/tools/check.sh reads it all back
 # The launcher applies its default theme by itself. The PIN is asked for the first time the Parent tile opens.
@@ -32,6 +33,7 @@ echo "== 2. services"
 s=\$(settings get secure enabled_accessibility_services); case \"\$s\" in null) s= ;; esac
 for svc in $APP/.FamilyGuardService $APP/.HomeKeyService; do case \":\$s:\" in *\":\$svc:\"*) ;; *) s=\"\${s:+\$s:}\$svc\" ;; esac; done
 settings put secure enabled_accessibility_services \"\$s\"; settings put secure accessibility_enabled 1
+appops set $APP REQUEST_INSTALL_PACKAGES allow
 settings get secure enabled_accessibility_services"
 
 if [ -n "${SKIP_DEBLOAT:-}" ]; then

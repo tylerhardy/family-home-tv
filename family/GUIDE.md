@@ -76,10 +76,22 @@ The page does what the Parent tile does, from your phone, plus a few things only
 
 On a phone, **Add to Home Screen** makes it an app icon.
 
+## Updates
+
+Parent area, This TV shows the launcher's version. When a newer one is offered, the row reads **Update to** that
+version: press it, then **Install** on the TV's own prompt. Nothing installs without both presses. A paired TV gets
+updates from the parent page (whoever runs it puts them there with `family/tools/offer-update.sh`); an unpaired one
+from this project's releases, only when you press Check for updates. The first time, the TV may say the launcher isn't allowed to install apps: allow it once
+in Settings, Apps, Special app access, Install unknown apps, or run `family/tools/setup.sh`, which does it.
+
 ## When something is off
 
+- **Check TV health first.** Parent area, This TV, TV health lists what keeps the rules working and whether each part
+  is on; the page's TV tab shows the same, and the alerts, if set up, say when something goes off. **Fix** turns the
+  PIN gatekeeper, the Home button and show titles back on from the TV itself.
 - **The PIN isn't asked any more.** A firmware update can turn the launcher's services off. Opening Home turns them
-  back on; if it doesn't, run `family/tools/check.sh --fix` from a computer (it needs ADB).
+  back on, and so does Fix in TV health; if neither does, run `family/tools/check.sh --fix` from a computer (it
+  needs ADB).
 - **The page says the TV was last seen a while ago.** The TV is off, in deep standby, or off the network. The TV
   itself keeps working without the page.
 - **Forgot the PIN.** On the parent page, TV tab, Parent PIN: type a new one twice and press Set the PIN. The TV

@@ -55,7 +55,7 @@ public class FamilyWhoActivity extends Activity {
         root.setGravity(Gravity.CENTER);
         root.setBackgroundColor(0xF0101418);
         TextView title = new TextView(this);
-        title.setText("Who's watching?");
+        title.setText(R.string.family_who_title);
         title.setTextColor(Color.WHITE);
         title.setTextSize(40);
         title.setTypeface(Typeface.DEFAULT_BOLD);
@@ -72,13 +72,13 @@ public class FamilyWhoActivity extends Activity {
         int width = Math.min(200, 880 / (profiles.size() + 1) - 24), size = profiles.size() <= 3 ? 26 : 20;
         Button focus = null;
         for (Map.Entry<String, String> e : profiles.entrySet()) {
-            Button b = choice(row, store.avatar(e.getKey()) + "\n" + e.getValue(), e.getKey().equals(now), d, width, size,
+            Button b = choice(row, getString(R.string.family_who_child, store.avatar(e.getKey()), e.getValue()), e.getKey().equals(now), d, width, size,
                     () -> pick(e.getKey()));
             if (focus == null || e.getKey().equals(now)) focus = b;
         }
-        choice(row, "\uD83C\uDFE0\nEveryone", now == null, d, width, size, () -> pick(null));
+        choice(row, getString(R.string.family_who_everyone), now == null, d, width, size, () -> pick(null));
         TextView note = new TextView(this);
-        note.setText("Each name has its own limits, bedtime and app locks. Everyone uses the household's rules.");
+        note.setText(R.string.family_who_note);
         note.setTextColor(0xB3FFFFFF);
         note.setTextSize(18);
         note.setGravity(Gravity.CENTER);

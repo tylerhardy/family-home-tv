@@ -314,6 +314,12 @@ button.week-row { width: 100%; min-height: 0; background: none; border: 0; borde
   </section>
 
   <!-- TV -->
+  <section data-tab="tv" aria-labelledby="h-health">
+    <h2 id="h-health">TV health</h2>
+    <div id="health-list"></div>
+    <div class="sub" id="health-sub"></div>
+  </section>
+
   <section data-tab="tv" aria-labelledby="h-look">
     <h2 id="h-look">Look and standby</h2>
     <div class="row"><span>This page</span><div class="chips" id="page-theme" role="group" aria-label="This page's look">
@@ -374,7 +380,9 @@ const IDLE = new Set(["Clock (idle)"]);
 // The launcher's own screens: screen time, but not an app to list (server.py OWN_SCREENS).
 const OWN = new Set(["Home", "PIN screen", "Parent area"]);
 // Lines a parent acts on or wants to know; the rest (each app opened, titles, screen off) under Everything.
-const IMPORTANT = new Set(["asked", "allow", "deny", "unlock", "parent", "lockout", "lock", "free", "msg", "cmd", "sleep", "volmax", "who", "remote", "pin"]);
+const HEALTH = { gate: "PIN gatekeeper", homekey: "Home button", media: "Show titles", perm: "Self-repair permission",
+  home: "Home screen", pin: "Parent PIN" };
+const IMPORTANT = new Set(["asked", "allow", "deny", "unlock", "parent", "lockout", "lock", "free", "msg", "cmd", "sleep", "volmax", "who", "remote", "pin", "health"]);
 
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2500); }
 function localDate(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
@@ -708,6 +716,7 @@ function render() {
   $("alerts-sub").textContent = ch.length ? "To " + ch.join(" and ") + ": asks, wrong PINs, the weekly summary"
     : "None set up. The server sends them through ntfy or Discord (companion/README.md).";
   $("alert-test").hidden = !ch.length;
+  renderHealth(st2);
   $("conn-seen").textContent = tv.seen ? ago(tv.seen) : "never";
   $("conn-changed").textContent = doc.updated ? ago(doc.updated) + (doc.by ? " · " + (doc.by === "tv" ? "on the TV" : doc.by) : "") : "never";
 }
@@ -760,8 +769,27 @@ function logText(e) {
       profile: "Watching set to " + (e.value ? ((doc && kids(doc.settings).find(k => k.id === e.value)) || {name: "a child"}).name : "Everyone") }[e.action] || e.action) + " from the phone" + who;
     case "sleep": return (e.until ? "Sleep timer: off at " + clock(e.until) : "Sleep timer cancelled") + who;
     case "pin": return "New parent PIN set from the phone" + who;
+    case "health": return e.off ? "TV health: off now: " + e.off.map(x => HEALTH[x] || x).join(", ")
+      : "TV health: back on: " + (e.on || []).map(x => HEALTH[x] || x).join(", ");
     case "volmax": return (e.v ? "Volume limit " + e.v : "Volume limit removed") + who;
     default: return e.k;
+  }
+}
+// TV health, as the TV last reported it: what keeps the rules working, on or off. An older launcher sends none.
+function renderHealth(st) {
+  const box = $("health-list"); box.replaceChildren();
+  const off = st && Array.isArray(st.health) ? st.health : null;
+  $("health-sub").textContent = !st ? "The TV hasn't reported yet."
+    : off === null ? "The TV's launcher is older than this check; update it to see its health here."
+    : off.length ? "Fix it on the TV: Parent area, TV health. The alerts, if set up, say when something goes off."
+    : "Everything that keeps the rules working is on." + (st.stale ? " (As of the TV's last report.)" : "");
+  if (off === null) return;
+  for (const [id, name] of Object.entries(HEALTH)) {
+    const r = document.createElement("div"); r.className = "row";
+    const a = document.createElement("span"); a.textContent = name;
+    const b = document.createElement("strong"); const bad = off.includes(id);
+    b.textContent = bad ? "Off" : "On"; b.style.color = bad ? "var(--warn)" : "var(--on)";
+    r.append(a, b); box.append(r);
   }
 }
 const openDays = new Set();   // the Last 7 days rows opened to their apps

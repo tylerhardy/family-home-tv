@@ -285,6 +285,13 @@ final class FamilyCompanion {
         for (Listener l : LISTENERS) l.onMessage(text);
     }
 
+    /** The page's address (no trailing slash) and the TV's token, or null before pairing; for FamilyUpdate. */
+    static String[] pairing(Context ctx) {
+        SharedPreferences p = prefs(ctx);
+        String url = p.getString(URL_KEY, null), token = p.getString(TOKEN, null);
+        return url == null || token == null ? null : new String[]{url.replaceAll("/+$", ""), token};
+    }
+
     /** True once the TV has the server's address and token. */
     static boolean paired(Context ctx) {
         SharedPreferences p = prefs(ctx);

@@ -359,11 +359,11 @@ public class FamilyPolicyTest {
 
     @Test
     public void timeLeftReadsShort() {
-        assertEquals("Time's up", FamilyPolicy.timeLeftText(0));
-        assertEquals("1 min left", FamilyPolicy.timeLeftText(1));
-        assertEquals("25 min left", FamilyPolicy.timeLeftText(25 * 60));
-        assertEquals("1 h left", FamilyPolicy.timeLeftText(3600));
-        assertEquals("1 h 10 min left", FamilyPolicy.timeLeftText(70 * 60));
+        assertEquals(0, FamilyPolicy.minutesLeft(0));
+        assertEquals(1, FamilyPolicy.minutesLeft(1));
+        assertEquals(25, FamilyPolicy.minutesLeft(25 * 60));
+        assertEquals(60, FamilyPolicy.minutesLeft(3600));
+        assertEquals(70, FamilyPolicy.minutesLeft(70 * 60));
     }
 
     @Test
@@ -411,9 +411,9 @@ public class FamilyPolicyTest {
     @Test
     public void pinScreenWhenTextNamesTheDay() {
         ZonedDateTime now = at("2026-12-02T10:00:00");   // a Wednesday
-        assertEquals("at 3:00 PM", FamilyPinActivity.when(java.time.LocalDateTime.parse("2026-12-02T15:00:00"), now));
-        assertEquals("tomorrow at 7:00 AM", FamilyPinActivity.when(java.time.LocalDateTime.parse("2026-12-03T07:00:00"), now));
-        assertEquals("Saturday at 3:00 PM", FamilyPinActivity.when(java.time.LocalDateTime.parse("2026-12-05T15:00:00"), now));
+        assertEquals(0, FamilyPinActivity.whenDays(java.time.LocalDateTime.parse("2026-12-02T15:00:00"), now));
+        assertEquals(1, FamilyPinActivity.whenDays(java.time.LocalDateTime.parse("2026-12-03T07:00:00"), now));
+        assertEquals(3, FamilyPinActivity.whenDays(java.time.LocalDateTime.parse("2026-12-05T15:00:00"), now));
     }
 
     @Test
@@ -456,5 +456,16 @@ public class FamilyPolicyTest {
         // index.html: sum of the id's char codes, modulo the list; "a1" is 97 + 49 = 146, 146 % 8 = 2.
         assertEquals("\uD83E\uDD81", FamilyStore.avatarFor("a1"));
         assertEquals(8, FamilyStore.AVATARS.length);
+    }
+
+    @Test
+    public void updateVersionCodesFollowTheReleaseRule() {
+        assertEquals(110200, FamilyUpdate.codeOf("v1.2.0"));
+        assertEquals(110300, FamilyUpdate.codeOf("1.3.0"));
+        assertEquals(120000, FamilyUpdate.codeOf("v2.0.0"));
+        assertEquals(-1, FamilyUpdate.codeOf("v1.2"));
+        assertEquals(-1, FamilyUpdate.codeOf("v1.100.0"));
+        assertEquals(-1, FamilyUpdate.codeOf(null));
+        assertEquals("00ff10", FamilyUpdate.hex(new byte[]{0, -1, 16}));
     }
 }

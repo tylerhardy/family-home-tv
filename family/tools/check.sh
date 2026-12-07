@@ -32,7 +32,8 @@ state=$("$PY" -I tools/tv.py "pm path $APP >/dev/null 2>&1 && echo installed=yes
 cmd package resolve-activity -a android.intent.action.MAIN -c android.intent.category.HOME | grep -m1 packageName | sed 's/.*packageName=/home=/'
 echo services=\$(settings get secure enabled_accessibility_services)
 echo a11y=\$(settings get secure accessibility_enabled)
-dumpsys package $APP | grep -q 'WRITE_SECURE_SETTINGS: granted=true' && echo secure=yes || echo secure=no") || exit 2
+dumpsys package $APP | grep -q 'WRITE_SECURE_SETTINGS: granted=true' && echo secure=yes || echo secure=no
+appops get $APP REQUEST_INSTALL_PACKAGES | grep -q ': allow' && echo updates=yes || echo updates=no") || exit 2
 get() { printf '%s\n' "$state" | sed -n "s/^$1=//p" | head -1; }
 problems=()
 [ "$(get installed)" = yes ] || problems+=("the launcher is not installed")
@@ -41,6 +42,9 @@ case ":$(get services):" in *":$APP/.FamilyGuardService:"*) ;; *) problems+=("th
 case ":$(get services):" in *":$APP/.HomeKeyService:"*) ;; *) problems+=("the key helper is off");; esac
 [ "$(get a11y)" = 1 ] || problems+=("accessibility is off")
 [ "$(get secure)" = yes ] || problems+=("the launcher can't repair its services (WRITE_SECURE_SETTINGS)")
+
+# Not drift: updates from the Parent area are optional (setup.sh allows them; appops set ... allow, by hand).
+[ "$(get updates)" = yes ] || echo "note: the launcher can't install its own updates (appops REQUEST_INSTALL_PACKAGES)"
 
 if [ ${#problems[@]} -eq 0 ]; then
   echo "in place: launcher, Home, gatekeeper, key helper"

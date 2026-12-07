@@ -72,7 +72,7 @@ final class FamilyTiles {
             FamilyStore st = new FamilyStore(ctx);
             String now = st.activeProfile();
             String name = now == null ? null : st.profiles().get(now);
-            who = name == null ? "Everyone" : st.avatar(now) + " " + name;
+            who = name == null ? ctx.getString(R.string.family_tiles_everyone) : ctx.getString(R.string.family_tiles_who, st.avatar(now), name);
         }
         long secs = who != null || component == null || component.getPackageName().equals(ctx.getPackageName()) ? -1
                 : new FamilyStore(ctx).policy().limitSecondsLeft(component.getPackageName());
@@ -97,7 +97,7 @@ final class FamilyTiles {
             frame.addView(pill, lp);
             frame.setTag(R.id.family_time, pill);
         }
-        pill.setText(who != null ? who : FamilyPolicy.timeLeftText(secs));
+        pill.setText(who != null ? who : timeLeftText(frame.getContext(), FamilyPolicy.minutesLeft(secs)));
         pill.setVisibility(View.VISIBLE);
     }
 
@@ -114,5 +114,12 @@ final class FamilyTiles {
             return true;
         }
         return FamilyGate.launch(ctx, component.getPackageName(), intent);
+    }
+
+    /** "25 min left", "1 h left", "1 h 10 min left", or "Time's up". */
+    static String timeLeftText(android.content.Context c, int m) {
+        if (m <= 0) return c.getString(R.string.family_time_up);
+        if (m < 60) return c.getString(R.string.family_left_min, m);
+        return m % 60 == 0 ? c.getString(R.string.family_left_h, m / 60) : c.getString(R.string.family_left_h_min, m / 60, m % 60);
     }
 }

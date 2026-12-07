@@ -49,7 +49,7 @@ public class FamilyTileActivity extends Activity {
         String suffix = store.inputs().get(key);
         String inputId = suffix == null ? null : findInput(this, suffix);
         if (inputId == null) {
-            Toast.makeText(this, label(this, key) + " isn't connected to a known input", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, getString(R.string.family_tile_not_connected, label(this, key)), Toast.LENGTH_LONG).show();
             return;
         }
         Intent view = inputIntent(inputId);
@@ -60,7 +60,7 @@ public class FamilyTileActivity extends Activity {
             try {
                 startActivity(view);
             } catch (RuntimeException e) {
-                Toast.makeText(this, "Can't switch to " + label(this, key), Toast.LENGTH_LONG).show();
+                Toast.makeText(this, getString(R.string.family_tile_cant_switch, label(this, key)), Toast.LENGTH_LONG).show();
             }
         }
     }
@@ -136,7 +136,7 @@ public class FamilyTileActivity extends Activity {
             String id = info.getId();
             String name = String.valueOf(info.loadLabel(ctx));
             CharSequence custom = info.loadCustomLabel(ctx);
-            if (custom != null && custom.length() > 0 && !custom.toString().equals(name)) name = custom + " (" + name + ")";
+            if (custom != null && custom.length() > 0 && !custom.toString().equals(name)) name = ctx.getString(R.string.family_input_custom_name, custom, name);
             out.add(new String[] {id.substring(id.lastIndexOf('/') + 1), name});
         }
         return out;

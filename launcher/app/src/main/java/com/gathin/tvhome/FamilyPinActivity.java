@@ -224,7 +224,7 @@ public class FamilyPinActivity extends Activity {
         padLp.topMargin = Math.round(4 * d);
         right.addView(pad, padLp);
         askButton = new Button(this);
-        askButton.setText("Ask a parent");
+        askButton.setText(R.string.family_pin_ask_parent);
         askButton.setTextSize(18);
         askButton.setTextColor(Color.WHITE);
         askButton.setAllCaps(false);
@@ -357,7 +357,7 @@ public class FamilyPinActivity extends Activity {
             try {
                 startActivity(target);
             } catch (RuntimeException e) {
-                message.setText("Can't open " + appLabel(pkg));
+                message.setText(getString(R.string.family_pin_cant_open, appLabel(pkg)));
                 return;
             }
         }
@@ -372,7 +372,7 @@ public class FamilyPinActivity extends Activity {
         String forPkg = target;
         if (ask) {
             asked = true;
-            askButton.setText("Asking…");
+            askButton.setText(R.string.family_pin_asking);
         }
         asker.execute(() -> {
             int code = FamilyCompanion.ask(this, id, forPkg, label, ask, reason);
@@ -380,14 +380,14 @@ public class FamilyPinActivity extends Activity {
                 if (!id.equals(askId)) return;
                 if (code == 200) {
                     if (ask) {
-                        askButton.setText("Waiting for a parent…");
-                        message.setText("Asked on the parent's phone. The PIN still works.");
+                        askButton.setText(R.string.family_pin_waiting);
+                        message.setText(R.string.family_pin_asked);
                     }
                     handler.removeCallbacks(pollTask);
                     handler.postDelayed(pollTask, ASK_POLL_MS);
                 } else {
                     endAsk(false);
-                    if (ask) message.setText("Can't reach the parent's phone. Use the PIN.");
+                    if (ask) message.setText(R.string.family_pin_cant_reach);
                 }
             });
         });
@@ -407,7 +407,7 @@ public class FamilyPinActivity extends Activity {
         box.setGravity(Gravity.CENTER);
         box.setBackground(backdrop(this, 0xF2101418));   // the PIN screen must not show through
         TextView q = text(30, true);
-        q.setText("Why are you asking?");
+        q.setText(R.string.family_pin_why_asking);
         box.addView(q, wrap());
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
@@ -446,7 +446,7 @@ public class FamilyPinActivity extends Activity {
         }
         TextView back = text(16, false);
         back.setAlpha(0.6f);
-        back.setText("Back to the PIN");
+        back.setText(R.string.family_pin_back);
         LinearLayout.LayoutParams backLp = wrap();
         backLp.topMargin = Math.round(24 * d);
         box.addView(back, backLp);
@@ -484,7 +484,7 @@ public class FamilyPinActivity extends Activity {
                     onUnlocked();
                 } else if ("denied".equals(state)) {
                     endAsk(false);
-                    message.setText("A parent said not now.");
+                    message.setText(R.string.family_pin_denied);
                 } else if ("expired".equals(state) || "used".equals(state)) {
                     // The server lost it (a restart, a long network gap): register again, keeping any ask.
                     boolean was = asked;
@@ -505,8 +505,11 @@ public class FamilyPinActivity extends Activity {
         asked = false;
         handler.removeCallbacks(pollTask);
         if (cancel && id != null) asker.execute(() -> FamilyCompanion.cancelAsk(this, id));
-        if (askButton != null) askButton.setText("Ask a parent");
+        if (askButton != null) askButton.setText(R.string.family_pin_ask_parent);
     }
+
+    /** True when why() last gave "Opens without the PIN ...", the blue line. */
+    private boolean whyOpens;
 
     /** Bedtime, a used-up daily limit or when the app opens, under its name; empty for the ordinary lock. */
     private String why() {
@@ -514,22 +517,31 @@ public class FamilyPinActivity extends Activity {
         FamilyStore st = new FamilyStore(this);
         java.time.ZonedDateTime now = java.time.ZonedDateTime.now(st.zone());
         FamilyPolicy.Opens o = st.policy().opens(key != null ? key : pkg, now);
+        whyOpens = false;
         if (o == null) return "";
         switch (o.why) {
-            case "locked": return "The TV is locked";
-            case "bedtime": return o.at == null ? "Bedtime" : "Bedtime until " + when(o.at, now);
-            case "limit": return "Time's up for today";
-            default: return o.at == null ? "" : "Opens without the PIN " + when(o.at, now);
+            case "locked": return getString(R.string.family_pin_why_locked);
+            case "bedtime": return o.at == null ? getString(R.string.family_pin_why_bedtime) : getString(R.string.family_pin_why_bedtime_until, when(o.at, now));
+            case "limit": return getString(R.string.family_pin_why_limit);
+            default:
+                whyOpens = o.at != null;
+                return o.at == null ? "" : getString(R.string.family_pin_why_opens, when(o.at, now));
         }
     }
 
+    /** Days from now to at: 0 today, 1 tomorrow, more for a named day. */
+    static long whenDays(java.time.LocalDateTime at, java.time.ZonedDateTime now) {
+        return java.time.temporal.ChronoUnit.DAYS.between(now.toLocalDate(), at.toLocalDate());
+    }
+
     /** "at 3:00 PM", "tomorrow at 7:00 AM", "Monday at 3:00 PM": for a child waiting. */
-    static String when(java.time.LocalDateTime at, java.time.ZonedDateTime now) {
+    private String when(java.time.LocalDateTime at, java.time.ZonedDateTime now) {
         String time = java.time.format.DateTimeFormatter.ofPattern("h:mm a", java.util.Locale.US).format(at);
-        long days = java.time.temporal.ChronoUnit.DAYS.between(now.toLocalDate(), at.toLocalDate());
-        if (days == 0) return "at " + time;
-        if (days == 1) return "tomorrow at " + time;
-        return at.getDayOfWeek().getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.US) + " at " + time;
+        long days = whenDays(at, now);
+        if (days == 0) return getString(R.string.family_when_today, time);
+        if (days == 1) return getString(R.string.family_when_tomorrow, time);
+        return getString(R.string.family_when_day,
+                at.getDayOfWeek().getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale.getDefault()), time);
     }
 
     private void refresh() {
@@ -537,20 +549,19 @@ public class FamilyPinActivity extends Activity {
         switch (mode) {
             case MODE_SET:
                 boolean welcome = !store.hasPin();   // the first run: say what this is before asking for a PIN
-                title.setText(firstEntry == null ? (welcome ? "Welcome: choose a parent PIN" : "Choose a new PIN")
-                        : "Enter the new PIN again");
+                title.setText(firstEntry == null ? getString(welcome ? R.string.family_pin_welcome_title : R.string.family_pin_new_title)
+                        : getString(R.string.family_pin_again_title));
                 subtitle.setText(firstEntry != null ? ""
-                        : welcome ? "Parents use it to open settings, inputs and locked apps. " + FamilyPin.MIN_LENGTH
-                                + " to " + FamilyPin.MAX_LENGTH + " digits, then OK. The Parent tile sets the rules."
-                        : FamilyPin.MIN_LENGTH + " to " + FamilyPin.MAX_LENGTH + " digits, then OK");
+                        : welcome ? getString(R.string.family_pin_welcome_subtitle, FamilyPin.MIN_LENGTH, FamilyPin.MAX_LENGTH)
+                        : getString(R.string.family_pin_new_subtitle, FamilyPin.MIN_LENGTH, FamilyPin.MAX_LENGTH));
                 break;
             case MODE_PARENT:
-                title.setText("Parent PIN");
-                subtitle.setText("Settings, apps and inputs");
+                title.setText(R.string.family_pin_parent_title);
+                subtitle.setText(R.string.family_pin_parent_subtitle);
                 break;
             default:
-                title.setText("Enter PIN");
-                subtitle.setText(getPackageName().equals(pkg) ? "Launcher settings"
+                title.setText(R.string.family_pin_enter_title);
+                subtitle.setText(getPackageName().equals(pkg) ? getString(R.string.family_pin_launcher_settings)
                         : key != null && key.startsWith(FamilyPolicy.INPUT_KEY)
                         ? FamilyTileActivity.label(this, key.substring(FamilyPolicy.INPUT_KEY.length())) : appLabel(pkg));
         }
@@ -558,7 +569,7 @@ public class FamilyPinActivity extends Activity {
         reasonLine.setText(w);
         reasonLine.setVisibility(w.isEmpty() ? View.GONE : View.VISIBLE);
         // Amber for a rule that says no right now; blue for a time the app opens by itself.
-        reasonLine.setTextColor(w.startsWith("Opens") ? 0xFF9AD0FF : 0xFFFFD27A);
+        reasonLine.setTextColor(whyOpens ? 0xFF9AD0FF : 0xFFFFD27A);
         android.graphics.drawable.Drawable pic = mode == MODE_LAUNCH || mode == MODE_COVER ? picture() : null;
         icon.setImageDrawable(pic);
         icon.setVisibility(pic == null ? View.GONE : View.VISIBLE);
@@ -569,7 +580,8 @@ public class FamilyPinActivity extends Activity {
         for (int i = entry.length(); i < expected; i++) s.append('○');
         dots.setText(s.length() == 0 ? " " : s);
         if (lock > 0 && mode != MODE_SET) {
-            message.setText("Too many tries. Wait " + ((lock + 999) / 1000) + " seconds.");
+            int wait = (int) ((lock + 999) / 1000);
+            message.setText(getResources().getQuantityString(R.plurals.family_pin_too_many, wait, wait));
             setPadEnabled(false);
             handler.postDelayed(this::refresh, 1000);
         } else {
@@ -655,7 +667,7 @@ public class FamilyPinActivity extends Activity {
         if (mode == MODE_SET) {
             if (firstEntry == null) {
                 if (!FamilyPin.validFormat(pin)) {
-                    message.setText("Use " + FamilyPin.MIN_LENGTH + " to " + FamilyPin.MAX_LENGTH + " digits.");
+                    message.setText(getString(R.string.family_pin_use_digits, FamilyPin.MIN_LENGTH, FamilyPin.MAX_LENGTH));
                 } else {
                     firstEntry = pin;
                 }
@@ -666,14 +678,14 @@ public class FamilyPinActivity extends Activity {
                 return;
             } else {
                 firstEntry = null;
-                message.setText("The two PINs did not match. Start again.");
+                message.setText(R.string.family_pin_mismatch);
             }
             refresh();
             return;
         }
         if (!store.check(pin)) {
             long left = store.lockoutLeft();
-            if (left == 0) message.setText("Wrong PIN");
+            if (left == 0) message.setText(R.string.family_pin_wrong);
             else FamilyCompanion.event(this, "lockout", askLabel(), (int) Math.max(1, (left + 59_999) / 60_000));
             refresh();
             return;
@@ -710,7 +722,7 @@ public class FamilyPinActivity extends Activity {
                     try {
                         startActivity(target);
                     } catch (RuntimeException e) {
-                        message.setText("Can't open " + appLabel(pkg));
+                        message.setText(getString(R.string.family_pin_cant_open, appLabel(pkg)));
                         return;
                     }
                 }

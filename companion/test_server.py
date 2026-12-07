@@ -233,6 +233,40 @@ class Alerts(unittest.TestCase):
         titles = sorted(b["title"] for _, _, b in self.got)
         self.assertEqual(titles, ["The TV is asking for a parent", "Wrong PIN too often on the TV"])
 
+    def test_health_alerts_once_per_part_newly_off_and_logs_both_ways(self):
+        httpd, _ = start(False)
+        self.addCleanup(httpd.shutdown)
+        old = server.Handler.notifier
+        server.Handler.notifier = server.Notifier(None, self.base + "/topic")
+        self.addCleanup(setattr, server.Handler, "notifier", old)
+        server.Handler.health_off = None
+        self.addCleanup(setattr, server.Handler, "health_off", None)
+        self.addCleanup(setattr, server.Handler, "status", server.Handler.status)
+        tv = {"Authorization": "Bearer tv-secret", "Content-Type": "application/json", "Host": "tv.example"}
+        c = http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=5)
+
+        def report(health, pkg="org.example.kids"):
+            c.request("PUT", "/tv/status", json.dumps({"screen": True, "pkg": pkg, "health": health}), tv)
+            r = c.getresponse()
+            r.read()
+            self.assertEqual(r.status, 200)
+
+        for h, pkg in ((["media", "nonsense"], "a.b"), (["media"], "a.c"), (["media", "gate"], "a.d"), ([], "a.e")):
+            report(h, pkg)
+        self.wait(2)
+        texts = [b["message"] for _, _, b in self.got]
+        self.assertEqual(len(texts), 2)   # media, then gate; unknown ids dropped; a repeat sends nothing
+        self.assertIn("show titles", texts[0])
+        self.assertIn("the PIN gatekeeper", texts[1])
+        ev = [e for e in server.Handler.activity.events if e["k"] == "health"]
+        self.assertEqual([e.get("off") or e.get("on") for e in ev], [["media"], ["gate"], ["gate", "media"]])
+        self.assertEqual(server.Handler.status["health"], [])
+        self.assertEqual(server.Handler.public_status(None)["health"], [])   # the page sees it
+        self.assertEqual(server.health_from_log(server.Handler.activity.events), [])   # what a restart starts from
+        self.assertEqual(server.health_from_log([{"k": "health", "off": ["gate", "media"]}, {"k": "health", "on": ["gate"]}]),
+                         ["media"])
+        self.assertIsNone(server.health_from_log([{"k": "app"}]))
+
     def test_test_alert_reports_each_channel(self):
         n = server.Notifier(self.base + "/hook", None, events=())   # a test goes out even with no events chosen
         self.assertEqual(n.test(), {"Discord": None})
@@ -569,3 +603,30 @@ class ProfilesLive(Base):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Updates(Base):
+    """The page offers a launcher build to the TV: metadata and the file, both behind the TV's token."""
+
+    def test_offer_and_download(self):
+        tv = {"Authorization": "Bearer tv-secret"}
+        server.Handler.update_dir = Path(self.dir) / "update"
+        self.addCleanup(setattr, server.Handler, "update_dir", None)
+        self.assertEqual(self.req("GET", "/tv/update", headers=tv).status, 204)   # nothing offered
+        server.Handler.update_dir.mkdir()
+        apk = b"PK\x03\x04 not really an apk" * 100
+        sha = hashlib.sha256(apk).hexdigest()
+        (server.Handler.update_dir / "update.apk").write_bytes(apk)
+        (server.Handler.update_dir / "update.json").write_text(json.dumps({"name": "1.3.0", "code": 110300, "sha256": sha}))
+        self.assertEqual(self.req("GET", "/tv/update").status, 401)
+        self.assertEqual(self.req("GET", "/tv/update.apk").status, 401)
+        r = self.req("GET", "/tv/update", headers=tv)
+        self.assertEqual(json.loads(r.data), {"name": "1.3.0", "code": 110300, "sha256": sha, "size": len(apk)})
+        r = self.req("GET", "/tv/update.apk", headers=tv)
+        self.assertEqual((r.status, r.data, r.getheader("Content-Type")), (200, apk, "application/vnd.android.package-archive"))
+        for bad in ({"name": "1.3.0", "code": "110300", "sha256": sha}, {"name": "../x", "code": 1, "sha256": sha},
+                    {"name": "1.3.0", "code": 1, "sha256": "zz"}, {"name": "1.3.0", "code": True, "sha256": sha}):
+            (server.Handler.update_dir / "update.json").write_text(json.dumps(bad))
+            self.assertEqual(self.req("GET", "/tv/update", headers=tv).status, 204, bad)
+            self.assertEqual(self.req("GET", "/tv/update.apk", headers=tv).status, 404)
+

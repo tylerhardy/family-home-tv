@@ -74,6 +74,7 @@ from pathlib import Path
 import atvremote
 
 HERE = Path(__file__).resolve().parent
+VERSION_NAME = re.compile(r"^[0-9][0-9A-Za-z.+-]{0,39}$")
 PKG = re.compile(r"^[A-Za-z0-9_.]{1,200}(/[A-Za-z0-9_.$]{1,200})?$")
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 ACCESS = ("pin", "free", "open")
@@ -132,6 +133,9 @@ WAIT_S = 45                       # under Cloudflare's 100 s and Traefik's timeo
 ACTIVITY_DAYS, ACTIVITY_MAX = 8, 5000
 SNAP_MAX, SNAP_KEEP, SNAP_ASK_S = 4 * 1024 * 1024, 600, 60
 EVENT_KINDS = ("unlock", "lockout", "parent", "who")
+# TV health: what the launcher reports as off (FamilyHealth.java), and how the alert and the log name it.
+HEALTH = {"gate": "the PIN gatekeeper", "homekey": "the Home button", "media": "show titles",
+          "perm": "the self-repair permission", "home": "the home screen", "pin": "the parent PIN"}
 STALE_S = 180                     # a TV that hasn't reported for this long is treated as off
 SILENT_S = 600                    # screen on this long with no report from the launcher: alert
 SESSION_DAYS, SESSIONS_MAX = 30, 20
@@ -513,6 +517,34 @@ def wake_on_lan(mac, ip=None):
         pass
 
 
+def update_offer(folder):
+    """The launcher build offered to the TV: DATA/update/update.apk with update.json beside it ({"name", "code",
+    "sha256"}, written by family/tools/offer-update.sh). None when there is none or it doesn't add up."""
+    if folder is None:
+        return None
+    try:
+        meta = json.loads((folder / "update.json").read_text())
+        apk = folder / "update.apk"
+        name, code, sha = meta["name"], meta["code"], meta["sha256"]
+        if not (isinstance(code, int) and not isinstance(code, bool) and 0 < code < 2**31 and isinstance(sha, str)
+                and re.fullmatch(r"[0-9a-f]{64}", sha) and isinstance(name, str) and VERSION_NAME.match(name)
+                and apk.is_file()):
+            return None
+        return {"name": name, "code": code, "sha256": sha, "size": apk.stat().st_size}
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def health_from_log(events):
+    """The TV health ids off as the log last recorded them, so a restart neither logs nor alerts them again; None
+    when the log has no TV health yet."""
+    off = None
+    for e in events:
+        if e.get("k") == "health":
+            off = (set(off or ()) | set(e.get("off") or ())) - set(e.get("on") or ())
+    return None if off is None else sorted(off)
+
+
 class Notifier:
     """Phone alerts, best effort and off the request thread: a failed post never blocks the TV.
 
@@ -520,10 +552,10 @@ class Notifier:
     NTFY_URL is the topic URL, such as https://ntfy.sh/a-long-random-topic, and NTFY_TOKEN_FILE optionally names a
     file holding an access token. NOTIFY_EVENTS picks what is sent: ask (a child pressed Ask a parent), lockout
     (too many wrong PINs), weekly (the summary WEEKLY_SUMMARY schedules) and silent (the remote sees the screen on
-    but the launcher has stopped reporting, so the PIN may be off) and pin (a new PIN was set from the page); all
-    five by default.
+    but the launcher has stopped reporting, so the PIN may be off), pin (a new PIN was set from the page) and health
+    (the TV reports a protection newly off); all six by default.
     """
-    EVENTS = ("ask", "lockout", "weekly", "silent", "pin")
+    EVENTS = ("ask", "lockout", "weekly", "silent", "pin", "health")
 
     def __init__(self, discord=None, ntfy=None, ntfy_token=None, page=None, events=EVENTS):
         self.discord, self.ntfy, self.ntfy_token, self.page = discord, ntfy, ntfy_token, page
@@ -792,6 +824,8 @@ class Handler(BaseHTTPRequestHandler):
     wol_ip = None
     activity = None
     status = None                 # the TV's last report, plus "seen" (epoch s) and "since" (when the app came up)
+    health_off = None             # the TV health ids last reported off; an alert goes out for each newly off
+    update_dir = None             # DATA/update: a launcher build offered to the TV (update_offer)
     seen_saved = 0.0              # when tv.seen was last written to disk
     command = None                # {"id", "action", "value", "at", "state": waiting|done|failed, "error"}
     remote = None                 # atvremote.Remote once paired
@@ -1008,7 +1042,7 @@ class Handler(BaseHTTPRequestHandler):
         if not st:
             return None
         out = {k: st.get(k) for k in ("screen", "pkg", "label", "title", "sub", "playing", "volume", "muted", "used",
-                                      "used_by", "profile", "who")}
+                                      "used_by", "profile", "who", "health")}
         iso = lambda t: dt.datetime.fromtimestamp(t, dt.timezone.utc).isoformat(timespec="seconds")
         out["seen"], out["since"] = iso(st["seen"]), iso(st["since"])
         out["stale"] = time.time() - st["seen"] > STALE_S
@@ -1146,6 +1180,27 @@ class Handler(BaseHTTPRequestHandler):
                 cmd = {k: c[k] for k in ("id", "action", "value")} if c and c["state"] == "waiting" \
                     and time.time() - c["at"] < SNAP_ASK_S else None
             return self.send(200, {"v": v, "snap": ask, "cmd": cmd})
+        if path == "/tv/update":
+            if not self.tv_ok():
+                return self.send(401, {"error": "token"})
+            offer = update_offer(Handler.update_dir)
+            return self.send(200, offer) if offer else self.send(204)
+        if path == "/tv/update.apk":
+            if not self.tv_ok():
+                return self.send(401, {"error": "token"})
+            if not update_offer(Handler.update_dir):
+                return self.send(404, {"error": "no update"})
+            apk = Handler.update_dir / "update.apk"
+            with open(apk, "rb") as f:
+                size = os.fstat(f.fileno()).st_size
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.android.package-archive")
+                self.send_header("Content-Length", str(size))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                while chunk := f.read(256 * 1024):
+                    self.wfile.write(chunk)
+            return None
         if path == "/tv/message":
             if not self.tv_ok():
                 return self.send(401, {"error": "token"})
@@ -1364,6 +1419,8 @@ class Handler(BaseHTTPRequestHandler):
                                   if k == "_" or PROFILE_ID.match(str(k))} if isinstance(by, dict) else {})
                 prof = data.get("profile")
                 st["profile"] = prof if isinstance(prof, str) and PROFILE_ID.match(prof) else None
+                h = data.get("health")   # absent from a launcher older than TV health
+                st["health"] = sorted({x for x in h if x in HEALTH}) if isinstance(h, list) else None
                 t = time.time()
                 with LOCK:
                     names = {p["id"]: p["name"] for p in self.store.doc["settings"].get("profiles") or []}
@@ -1382,7 +1439,21 @@ class Handler(BaseHTTPRequestHandler):
                             self.activity.add("off")
                     if st["screen"] and st["title"] and (moved or st["title"] != old.get("title")):
                         self.activity.add("title", label=st["label"], title=st["title"], sub=st["sub"])
+                    newly = []
+                    if st["health"] is not None:
+                        newly = [x for x in st["health"] if x not in (Handler.health_off or [])]
+                        if set(st["health"]) != set(Handler.health_off or []):
+                            back = [x for x in (Handler.health_off or []) if x not in st["health"]]
+                            if newly:
+                                self.activity.add("health", off=newly)
+                            if back:
+                                self.activity.add("health", on=back)
+                        Handler.health_off = st["health"]
                     Handler.status = st
+                if newly:
+                    names = ", ".join(HEALTH[x] for x in newly)
+                    self.notifier.send("health", "Something on the TV was turned off",
+                                       f"Off now: {names}. Fix it in the TV's Parent area, TV health.", 4, ("warning",))
                 return self.send(200, {"ok": True})
             if path == "/tv/event":
                 if not self.tv_ok():
@@ -1527,11 +1598,13 @@ def main(argv=None):
     if not token and (data / "tv_token").exists():
         token = (data / "tv_token").read_text().strip()
     Handler.store = Store(data / "state.json")
+    Handler.update_dir = data / "update"
     Handler.asks = Asks()
     Handler.hub = Hub()
     Handler.wol_mac = os.environ.get("TV_MAC") or None
     Handler.wol_ip = os.environ.get("TV_IP") or None
     Handler.activity = Activity(data / "activity.json")
+    Handler.health_off = health_from_log(Handler.activity.events)
     Handler.remote_dir = data / "remote"
     if Handler.wol_ip and (Handler.remote_dir / "paired").exists():
         start_remote()

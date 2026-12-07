@@ -38,9 +38,9 @@ public class FamilyParentActivity extends Activity {
     private static final long SESSION_MS = 10 * 60_000L;
     private static long sessionFrom = -1;
 
-    private static final int MAIN = 0, APPS = 1, APP_LOCKS = 2, WINDOW = 3, INPUTS = 4, THEMES = 5, FREE_NOW = 6, BEDTIME = 7, LIMITS = 8, CHILDREN = 9;
+    private static final int MAIN = 0, APPS = 1, APP_LOCKS = 2, WINDOW = 3, INPUTS = 4, THEMES = 5, FREE_NOW = 6, BEDTIME = 7, LIMITS = 8, CHILDREN = 9, HEALTH = 10;
     private static final int[] LIMIT_CHOICES = {0, 15, 30, 45, 60, 90, 120, 180};
-    private static final String[] ACCESS_TEXT = {"PIN", "free time", "always open"};
+    private static final int[] ACCESS_TEXT = {R.string.family_access_pin, R.string.family_access_free, R.string.family_access_always};
     private static final int[] RELOCK_CHOICES = {5, 15, 30, 60, 120, 240};
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("h:mm a", Locale.US);
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEEE MMM d", Locale.US);
@@ -109,6 +109,10 @@ public class FamilyParentActivity extends Activity {
         }
         openSession();   // each visit keeps the session alive
         render();
+        // At most once a day: a new build on offer shows as the update row the next time the list is drawn.
+        FamilyUpdate.check(this, false, r -> {
+            if (!isFinishing() && r instanceof FamilyUpdate.Offer && screen == MAIN) render();
+        });
     }
 
     @Override
@@ -158,6 +162,7 @@ public class FamilyParentActivity extends Activity {
             case BEDTIME: renderBedtime(); break;
             case LIMITS: renderLimits(); break;
             case CHILDREN: renderChildren(); break;
+            case HEALTH: renderHealth(); break;
             default: renderMain();
         }
         renderedScreen = screen;
@@ -171,50 +176,147 @@ public class FamilyParentActivity extends Activity {
     private void renderMain() {
         Map<String, String> kids = store.profiles();
         if (editing != null && !kids.containsKey(editing)) setEditing(null);
-        heading.setText(editing == null ? "Parent" : "Parent · rules for " + kids.get(editing));
-        section("Right now");
-        row(store.lockedNow() ? "TV is LOCKED: everything asks for the PIN  (unlock)" : "Lock TV now", () -> {
+        heading.setText(editing == null ? getString(R.string.family_parent_title) : getString(R.string.family_parent_title_for, kids.get(editing)));
+        section(getString(R.string.family_section_right_now));
+        row(getString(store.lockedNow() ? R.string.family_parent_locked : R.string.family_parent_lock_now), () -> {
             store.setLockedNow(!store.lockedNow());
             render();
-        }, "Everything asks for the PIN, Always open apps and the inputs too, until you unlock it here or on the "
-                + "parent page.");
-        row("Free time now: " + freeNowText(), () -> show(FREE_NOW),
-                "Free time apps open without the PIN for a while, after chores or homework.");
-        row("Children: " + (kids.isEmpty() ? "none, one set of rules for everyone" : android.text.TextUtils.join(", ", kids.values())),
-                () -> show(CHILDREN), "Each child can have their own app locks, bedtime, limits and input PINs. "
-                        + "The TV asks who's watching after a long standby.");
+        }, getString(R.string.family_parent_lock_hint));
+        row(getString(R.string.family_parent_free_now, freeNowText()), () -> show(FREE_NOW),
+                getString(R.string.family_parent_free_now_hint));
+        row(kids.isEmpty() ? getString(R.string.family_parent_children_none) : getString(R.string.family_parent_children, android.text.TextUtils.join(", ", kids.values())),
+                () -> show(CHILDREN), getString(R.string.family_parent_children_hint));
         if (!kids.isEmpty()) {
             // The rule rows below it (app locks, bedtime hours, daily limits, input PINs) edit this profile's copy.
-            row("Rules for: " + (editing == null ? "Everyone" : kids.get(editing)) + "  (change)", () -> {
+            row(editing == null ? getString(R.string.family_parent_rules_for_everyone) : getString(R.string.family_parent_rules_for, kids.get(editing)), () -> {
                 java.util.List<String> order = new ArrayList<>();
                 order.add(null);
                 order.addAll(kids.keySet());
                 setEditing(order.get((order.indexOf(editing) + 1) % order.size()));
                 render();
-            }, "Whose rules the screens below change. Everyone means the household's, used when nobody picked a name.");
+            }, getString(R.string.family_parent_rules_for_hint));
         }
-        section("Rules");
-        row("App locks", () -> showLocks(MAIN), "For each app: PIN, Free time, or Always open.");
-        row("Free time: " + windowText(), () -> show(WINDOW), "The hours each day when Free time apps open without the PIN.");
-        row("Bedtime: " + bedText(), () -> show(BEDTIME), "Every night, everything asks for the PIN until morning.");
-        row("Daily limits (" + store.limits().size() + ")", () -> show(LIMITS),
-                "Minutes a day for an app or an input. After them, it asks for the PIN until midnight.");
-        row("Input tiles", () -> show(INPUTS), "Which input each tile on Home opens, and whether it needs the PIN.");
-        row("Relock after standby: " + store.relockMinutes() + " min", () -> stepRelock(1),
+        section(getString(R.string.family_section_rules));
+        row(getString(R.string.family_parent_app_locks), () -> showLocks(MAIN), getString(R.string.family_parent_app_locks_hint));
+        row(getString(R.string.family_parent_free_time, windowText()), () -> show(WINDOW), getString(R.string.family_parent_free_time_hint));
+        row(getString(R.string.family_parent_bedtime, bedText()), () -> show(BEDTIME), getString(R.string.family_parent_bedtime_hint));
+        row(getString(R.string.family_parent_daily_limits, store.limits().size()), () -> show(LIMITS),
+                getString(R.string.family_parent_daily_limits_hint));
+        row(getString(R.string.family_parent_input_tiles), () -> show(INPUTS), getString(R.string.family_parent_input_tiles_hint));
+        row(getString(R.string.family_parent_relock, store.relockMinutes()), () -> stepRelock(1),
                 () -> stepRelock(-1), () -> stepRelock(1),
-                "An app opened with the PIN stays open through a standby shorter than this.");
-        section("This TV");
-        row("TV settings", () -> open("com.android.tv.settings", new Intent(Settings.ACTION_SETTINGS)), null);
-        row("Play Store", () -> openApp("com.android.vending"), null);
-        row("All apps", () -> show(APPS), null);
+                getString(R.string.family_parent_relock_hint));
+        section(getString(R.string.family_section_this_tv));
+        int off = 0;
+        for (FamilyHealth.Check k : FamilyHealth.checks(this)) if (!k.ok) off++;
+        row(off == 0 ? getString(R.string.family_health_row_ok)
+                        : getResources().getQuantityString(R.plurals.family_health_row_off, off, off),
+                () -> show(HEALTH), getString(R.string.family_health_row_hint));
+        row(getString(R.string.family_parent_tv_settings), () -> open("com.android.tv.settings", new Intent(Settings.ACTION_SETTINGS)), null);
+        row(getString(R.string.family_parent_play_store), () -> openApp("com.android.vending"), null);
+        row(getString(R.string.family_parent_all_apps), () -> show(APPS), null);
         String look = FamilyLooks.current(this);
-        row("Theme: " + (look == null ? "none" : FamilyLooks.label(look)), () -> show(THEMES),
-                "The wallpaper, colours and clock. The tiles and the rules stay as they are.");
-        row("Change PIN", () -> startActivity(FamilyPinActivity.forSet(this)),
-                "A forgotten PIN can also be set again from the parent page, TV tab.");
-        row("Launcher settings", () -> startActivity(new Intent(this, LauncherSettingsActivity.class)), null);
-        row("Close the Parent area", this::lockAndLeave, "Back to Home. The next visit here asks for the PIN again.");
-        screenNote = "Left and Right change a row marked ‹ ›. Back goes up a screen.";
+        row(getString(R.string.family_parent_theme, look == null ? getString(R.string.family_parent_theme_none) : FamilyLooks.label(look)), () -> show(THEMES),
+                getString(R.string.family_parent_theme_hint));
+        row(getString(R.string.family_parent_change_pin), () -> startActivity(FamilyPinActivity.forSet(this)),
+                getString(R.string.family_parent_change_pin_hint));
+        FamilyUpdate.Offer up = FamilyUpdate.offer(this);
+        String hint = getString(FamilyCompanion.paired(this) ? R.string.family_update_hint_page : R.string.family_update_hint_github);
+        if (up != null) {
+            if (!FamilyUpdate.allowed(this)) hint = getString(R.string.family_update_not_allowed);
+            row(getString(R.string.family_update_row_offer, up.name, FamilyUpdate.installedName(this)), this::installUpdate, hint);
+        } else {
+            row(getString(R.string.family_update_row_check, FamilyUpdate.installedName(this)), this::checkUpdate, hint);
+        }
+        row(getString(R.string.family_parent_launcher_settings), () -> startActivity(new Intent(this, LauncherSettingsActivity.class)), null);
+        row(getString(R.string.family_parent_close), this::lockAndLeave, getString(R.string.family_parent_close_hint));
+        screenNote = getString(R.string.family_parent_screen_note);
+    }
+
+    /** TV health: each protection, on or off, with Fix for the ones the TV can turn back on itself. */
+    private void renderHealth() {
+        heading.setText(R.string.family_health_title);
+        List<FamilyHealth.Check> checks = FamilyHealth.checks(this);
+        boolean anyFix = false;
+        for (FamilyHealth.Check k : checks) if (!k.ok && FamilyHealth.fixable(this, k.id)) anyFix = true;
+        if (anyFix) row(getString(R.string.family_health_fix_all), this::fixHealth, getString(R.string.family_health_fix_hint));
+        for (FamilyHealth.Check k : checks) {
+            String name = getString(healthName(k.id));
+            Runnable action = k.ok ? () -> { }
+                    : FamilyHealth.fixable(this, k.id) ? this::fixHealth
+                    : FamilyHealth.PIN.equals(k.id) ? () -> startActivity(FamilyPinActivity.forSet(this))
+                    : () -> { };
+            row(getString(k.ok ? R.string.family_health_on : R.string.family_health_off, name), action,
+                    getString(k.ok ? healthWhat(k.id) : healthHow(k.id)));
+        }
+        note(getString(R.string.family_health_note));
+    }
+
+    private void checkUpdate() {
+        toast(getString(R.string.family_update_checking));
+        FamilyUpdate.check(this, true, r -> {
+            if (isFinishing()) return;
+            if (r instanceof String) toast((String) r);
+            else if (r == null) toast(getString(R.string.family_update_none));
+            render();
+        });
+    }
+
+    private void installUpdate() {
+        if (!FamilyUpdate.allowed(this)) {
+            toast(getString(R.string.family_update_not_allowed_short));
+            return;
+        }
+        toast(getString(R.string.family_update_downloading));
+        FamilyUpdate.install(this, err -> {
+            if (err == null || isFinishing()) return;
+            toast(err);
+            if (screen == MAIN) render();
+        });
+    }
+
+    private void toast(String text) {
+        android.widget.Toast.makeText(this, text, android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private void fixHealth() {
+        boolean wrote = FamilyHealth.fix(this);
+        android.widget.Toast.makeText(this, wrote ? R.string.family_health_fixed : R.string.family_health_nothing,
+                android.widget.Toast.LENGTH_SHORT).show();
+        // The system binds a service a moment after the list changes; look again then.
+        list.postDelayed(this::render, 1500);
+    }
+
+    private static int healthName(String id) {
+        switch (id) {
+            case FamilyHealth.GATE: return R.string.family_health_gate;
+            case FamilyHealth.HOME_KEY: return R.string.family_health_homekey;
+            case FamilyHealth.MEDIA: return R.string.family_health_media;
+            case FamilyHealth.PERMISSION: return R.string.family_health_perm;
+            case FamilyHealth.HOME: return R.string.family_health_home;
+            default: return R.string.family_health_pin;
+        }
+    }
+
+    private static int healthWhat(String id) {
+        switch (id) {
+            case FamilyHealth.GATE: return R.string.family_health_gate_what;
+            case FamilyHealth.HOME_KEY: return R.string.family_health_homekey_what;
+            case FamilyHealth.MEDIA: return R.string.family_health_media_what;
+            case FamilyHealth.PERMISSION: return R.string.family_health_perm_what;
+            case FamilyHealth.HOME: return R.string.family_health_home_what;
+            default: return R.string.family_health_pin_what;
+        }
+    }
+
+    private int healthHow(String id) {
+        if (FamilyHealth.fixable(this, id)) return R.string.family_health_how_fix;
+        switch (id) {
+            case FamilyHealth.PERMISSION: return R.string.family_health_perm_how;
+            case FamilyHealth.HOME: return R.string.family_health_home_how;
+            case FamilyHealth.PIN: return R.string.family_health_pin_how;
+            default: return R.string.family_health_how_adb;
+        }
     }
 
     private void setEditing(String profile) {
@@ -225,44 +327,41 @@ public class FamilyParentActivity extends Activity {
     /** The children's profiles: add, rename, remove. Each starts as a copy of the household's rules. */
     private void renderChildren() {
         Map<String, String> kids = store.profiles();
-        heading.setText("Children");
+        heading.setText(getString(R.string.family_children_title));
         for (Map.Entry<String, String> e : kids.entrySet()) {
             String id = e.getKey(), name = e.getValue();
-            row(store.avatar(id) + "  " + name + "  (rename or remove)", () -> new android.app.AlertDialog.Builder(this)
+            row(getString(R.string.family_children_row, store.avatar(id), name), () -> new android.app.AlertDialog.Builder(this)
                     .setTitle(name)
-                    .setItems(new String[]{"Rename", "Remove " + name}, (dlg, which) -> {
+                    .setItems(new String[]{getString(R.string.family_children_rename), getString(R.string.family_children_remove, name)}, (dlg, which) -> {
                         if (which == 0) {
-                            ask("New name for " + name, name, n -> {
+                            ask(getString(R.string.family_children_new_name, name), name, n -> {
                                 store.renameProfile(id, n);
                                 render();
                             });
                         } else {
-                            new android.app.AlertDialog.Builder(this).setTitle("Remove " + name + "?")
-                                    .setMessage("Their limits, bedtime hours and app locks go too.")
-                                    .setPositiveButton("Remove", (x, y) -> {
+                            new android.app.AlertDialog.Builder(this).setTitle(getString(R.string.family_children_remove_title, name))
+                                    .setMessage(getString(R.string.family_children_remove_message))
+                                    .setPositiveButton(getString(R.string.family_children_remove_button), (x, y) -> {
                                         store.removeProfile(id);
                                         if (id.equals(editing)) setEditing(null);
                                         render();
                                     })
-                                    .setNegativeButton("Keep", null).show();
+                                    .setNegativeButton(getString(R.string.family_children_keep), null).show();
                         }
                     }).show());
         }
         for (Map.Entry<String, String> e : kids.entrySet()) {
             String id = e.getKey();
-            row("Picture for " + e.getValue() + ": " + store.avatar(id), () -> stepAvatar(id, 1),
-                    () -> stepAvatar(id, -1), () -> stepAvatar(id, 1), "Shown on Who's watching, Home and the parent page.");
+            row(getString(R.string.family_children_picture, e.getValue(), store.avatar(id)), () -> stepAvatar(id, 1),
+                    () -> stepAvatar(id, -1), () -> stepAvatar(id, 1), getString(R.string.family_children_picture_hint));
         }
         if (kids.size() < FamilyStore.MAX_PROFILES) {
-            row("Add a child", () -> ask("Child's name", "", n -> {
-                if (store.addProfile(n) == null) heading.setText("Children: that name can't be used");
+            row(getString(R.string.family_children_add), () -> ask(getString(R.string.family_children_name_title), "", n -> {
+                if (store.addProfile(n) == null) heading.setText(getString(R.string.family_children_bad_name));
                 else render();
             }));
         }
-        note("With children here, the TV asks Who's watching? when it wakes after a standby (the relock time), and a"
-                + " Who's watching tile appears on Home. Each child has their own daily limits, bedtime hours, app locks"
-                + " and input PINs, starting as a copy of the household's; pick whose rules to change with Rules for."
-                + " Everyone, or nobody picked, uses the household's. Free time, Lock now and the PIN are shared.");
+        note(getString(R.string.family_children_note));
     }
 
     /** A one-line text box in a dialog (the TV's keyboard opens for it). */
@@ -282,8 +381,8 @@ public class FamilyParentActivity extends Activity {
             if (!n.isEmpty()) done.accept(n);
         };
         android.app.AlertDialog dialog = new android.app.AlertDialog.Builder(this).setTitle(title).setView(box)
-                .setPositiveButton("Save", (dlg, which) -> save.run())
-                .setNegativeButton("Cancel", null).create();
+                .setPositiveButton(getString(R.string.family_save), (dlg, which) -> save.run())
+                .setNegativeButton(getString(R.string.family_cancel), null).create();
         box.setOnEditorActionListener((v, action, ev) -> {
             if (action != android.view.inputmethod.EditorInfo.IME_ACTION_DONE) return false;
             save.run();
@@ -296,31 +395,33 @@ public class FamilyParentActivity extends Activity {
     /** "until 4:35 PM", or "off". */
     private String freeNowText() {
         long until = store.bonusUntil();
-        if (until <= System.currentTimeMillis()) return "off";
-        return "until " + CLOCK.format(java.time.Instant.ofEpochMilli(until).atZone(store.zone()));
+        if (until <= System.currentTimeMillis()) return getString(R.string.family_off);
+        return getString(R.string.family_free_until, CLOCK.format(java.time.Instant.ofEpochMilli(until).atZone(store.zone())));
     }
 
     /** Free time on the spot, after chores or homework: Free apps open without the PIN until it ends. */
     private void renderFreeNow() {
-        heading.setText("Free time now: " + freeNowText());
+        heading.setText(getString(R.string.family_parent_free_now, freeNowText()));
         for (int minutes : new int[]{30, 60, 90, 120}) {
-            String label = minutes < 60 ? minutes + " minutes" : (minutes / 60.0 + " hours").replace(".0 hours", " hours").replace("1 hours", "1 hour");
-            row("Start: " + label + " (until " + CLOCK.format(ZonedDateTime.now(store.zone()).plusMinutes(minutes)) + ")", () -> {
+            String label = minutes < 60 ? getResources().getQuantityString(R.plurals.family_minutes, minutes, minutes)
+                    : minutes % 60 == 0 ? getResources().getQuantityString(R.plurals.family_hours, minutes / 60, minutes / 60)
+                    : getString(R.string.family_hours_fraction, String.valueOf(minutes / 60.0));
+            row(getString(R.string.family_free_start, label, CLOCK.format(ZonedDateTime.now(store.zone()).plusMinutes(minutes))), () -> {
                 store.setBonusUntil(System.currentTimeMillis() + minutes * 60_000L);
                 show(MAIN);
             });
         }
         if (store.bonusUntil() > System.currentTimeMillis()) {
-            row("End it now", () -> {
+            row(getString(R.string.family_free_end_now), () -> {
                 store.setBonusUntil(0);
                 show(MAIN);
             });
         }
-        note("Apps set to Free open without the PIN until it ends, with the usual warnings before the end.");
+        note(getString(R.string.family_free_now_note));
     }
 
     private void renderApps() {
-        heading.setText("All apps");
+        heading.setText(getString(R.string.family_parent_all_apps));
         PackageManager pm = getPackageManager();
         for (ResolveInfo ri : leanbackApps()) {
             String pkg = ri.activityInfo.packageName;
@@ -332,80 +433,80 @@ public class FamilyParentActivity extends Activity {
         LocalTime start = store.windowStart(), end = store.windowEnd();
         if (start.equals(end)) {
             // No hours yet (the neutral build's default). The heading said "off" over a row saying ON.
-            heading.setText("Free time: no hours yet");
-            row("Set free time: 3:00 PM to 6:00 PM", () -> {
+            heading.setText(getString(R.string.family_window_no_hours));
+            row(getString(R.string.family_window_set_default), () -> {
                 store.setWindowOn(true);
                 setWindow(LocalTime.of(15, 0), LocalTime.of(18, 0));
             });
-            note("Apps set to Free open without the PIN during these hours, every day. Change the hours after.");
+            note(getString(R.string.family_window_note_unset));
             return;
         }
-        heading.setText("Free time: " + windowText());
+        heading.setText(getString(R.string.family_parent_free_time, windowText()));
         boolean on = store.windowOn();
-        row(on ? "Free time is ON  (turn off)" : "Free time is OFF  (turn on)", () -> {
+        row(getString(on ? R.string.family_window_on : R.string.family_window_off), () -> {
             store.setWindowOn(!on);
             render();
         });
         if (on) {
             java.time.LocalDate skip = store.windowSkip(), next = store.window().nextStartDate(ZonedDateTime.now());
             if (skip != null && !skip.isBefore(java.time.LocalDate.now(store.zone()))) {
-                row("Skipping " + DAY.format(skip) + "  (undo)", () -> {
+                row(getString(R.string.family_skipping_undo, DAY.format(skip)), () -> {
                     store.setWindowSkip(null);
                     render();
                 });
             } else if (next != null) {
-                row("Skip the next free time (" + DAY.format(next) + ")", () -> {
+                row(getString(R.string.family_window_skip_next, DAY.format(next)), () -> {
                     store.setWindowSkip(next);
                     render();
                 });
             }
         }
         timeRows("", store::windowStart, store::windowEnd, this::setWindow);
-        weekendRows("Saturday and Sunday", start, end, 15, store.windowWeekendStart(), store.windowWeekendEnd(),
+        weekendRows(getString(R.string.family_window_sat_sun), start, end, 15, store.windowWeekendStart(), store.windowWeekendEnd(),
                 store::windowWeekendStart, store::windowWeekendEnd, store::setWindowWeekend);
-        row("Apps free in this time (" + store.freeApps().size() + ")", () -> showLocks(WINDOW));
-        note((store.windowWeekendStart() == null ? "Every day, " : "Weekdays, and other hours on weekends, ") + store.zone().getId() + ". Warnings " + android.text.TextUtils.join(", ", store.warnings()) + " minutes before the end.");
+        row(getString(R.string.family_window_apps_free, store.freeApps().size()), () -> showLocks(WINDOW));
+        note(getString(store.windowWeekendStart() == null ? R.string.family_window_note_every : R.string.family_window_note_weekdays, store.zone().getId(), android.text.TextUtils.join(", ", store.warnings())));
     }
 
     /** "8:30 PM to 7:00 AM", with "(off)" or the night skipped; "off" when no hours are set. */
     private String bedText() {
         LocalTime s = store.bedStart(), e = store.bedEnd();
-        if (s.equals(e)) return "off";
-        String t = s.format(CLOCK) + " to " + e.format(CLOCK) + weekendText(store.bedWeekendStart(), store.bedWeekendEnd());
-        if (!store.bedOn()) return t + " (off)";
+        if (s.equals(e)) return getString(R.string.family_off);
+        String t = rangeText(s, e, store.bedWeekendStart(), store.bedWeekendEnd());
+        if (!store.bedOn()) return getString(R.string.family_range_off, t);
         java.time.LocalDate skip = store.bedSkip();
         if (skip != null && !skip.isBefore(java.time.LocalDate.now(store.zone()))) {
-            return t + " (skipping " + DateTimeFormatter.ofPattern("EEE", Locale.US).format(skip) + ")";
+            return getString(R.string.family_range_skipping, t, DateTimeFormatter.ofPattern("EEE", Locale.US).format(skip));
         }
         return t;
     }
 
     /** Bedtime: every night, everything asks for the PIN, as with Lock TV now. */
     private void renderBedtime() {
-        heading.setText("Bedtime" + forWhom() + ": " + bedText());
+        heading.setText(editing == null ? getString(R.string.family_bed_heading, bedText()) : getString(R.string.family_bed_heading_for, store.profileName(editing), bedText()));
         LocalTime start = store.bedStart(), end = store.bedEnd();
         if (start.equals(end)) {
-            row("Set bedtime: 8:30 PM to 7:00 AM", () -> {
+            row(getString(R.string.family_bed_set_default), () -> {
                 store.setBedtime(LocalTime.of(20, 30), LocalTime.of(7, 0));
                 render();
             });
-            note("Every night, everything asks for the PIN from bedtime until morning. Change the hours after.");
+            note(getString(R.string.family_bed_note_unset));
             return;
         }
         boolean on = store.bedOn();
-        row(on ? "Bedtime is ON  (turn off)" : "Bedtime is OFF  (turn on)", () -> {
+        row(getString(on ? R.string.family_bed_on : R.string.family_bed_off), () -> {
             store.setBedOn(!on);
             render();
         });
         if (on) {
             java.time.LocalDate skip = store.bedSkip(), next = store.bedtime().nextStartDate(ZonedDateTime.now());
             if (skip != null && !skip.isBefore(java.time.LocalDate.now(store.zone()))) {
-                row("Skipping " + DAY.format(skip) + "  (undo)", () -> {
+                row(getString(R.string.family_skipping_undo, DAY.format(skip)), () -> {
                     store.setBedSkip(null);
                     render();
                 });
             } else if (next != null) {
-                row("Skip the next bedtime (" + DAY.format(next) + ")", () -> {
+                row(getString(R.string.family_bed_skip_next, DAY.format(next)), () -> {
                     store.setBedSkip(next);
                     render();
                 });
@@ -413,12 +514,12 @@ public class FamilyParentActivity extends Activity {
         }
         timeRows("", store::bedStart, store::bedEnd, this::setBed);
         boolean dim = store.bedDim();
-        row("Dim the screen before bedtime: " + (dim ? "on" : "off"), () -> {
+        row(getString(dim ? R.string.family_bed_dim_on : R.string.family_bed_dim_off), () -> {
             store.setBedDim(!dim);
             render();
         });
         int off = store.bedOff();
-        row("Turn the TV off at bedtime: " + (off == 0 ? "never" : "after " + off + " min"), () -> {
+        row(off == 0 ? getString(R.string.family_bed_tvoff_never) : getString(R.string.family_bed_tvoff_after, off), () -> {
             store.setBedOff(FamilyPolicy.nextBedOff(off));
             render();
         }, () -> {
@@ -427,13 +528,13 @@ public class FamilyParentActivity extends Activity {
         }, () -> {
             store.setBedOff(step(FamilyPolicy.BED_OFF_CHOICES, store.bedOff(), 1));
             render();
-        }, "Once bedtime starts with the TV on, it turns off after this long, with warnings at 5 and 1 minutes.");
-        weekendRows("Friday and Saturday nights", start, end, 15, store.bedWeekendStart(), store.bedWeekendEnd(),
+        }, getString(R.string.family_bed_tvoff_hint));
+        weekendRows(getString(R.string.family_bed_fri_sat), start, end, 15, store.bedWeekendStart(), store.bedWeekendEnd(),
                 store::bedWeekendStart, store::bedWeekendEnd, store::setBedWeekend);
-        row("No bedtime (clear the hours)", () -> setBed(LocalTime.MIDNIGHT, LocalTime.MIDNIGHT));
-        note((store.bedWeekendStart() == null ? "Every night, " : "School nights, and other hours on Friday and Saturday, ") + store.zone().getId() + ". Everything asks for the PIN, Always open apps and the inputs too; "
-                + "a PIN unlock from before ends when it starts. Warnings " + android.text.TextUtils.join(", ", store.warnings())
-                + " minutes ahead." + (editing == null ? "" : " The hours are this child's; on and off, the skip and the dimming are everyone's."));
+        row(getString(R.string.family_bed_clear), () -> setBed(LocalTime.MIDNIGHT, LocalTime.MIDNIGHT));
+        boolean every = store.bedWeekendStart() == null;
+        int noteRes = editing == null ? (every ? R.string.family_bed_note_every : R.string.family_bed_note_school) : (every ? R.string.family_bed_note_every_child : R.string.family_bed_note_school_child);
+        note(getString(noteRes, store.zone().getId(), android.text.TextUtils.join(", ", store.warnings())));
     }
 
     /**
@@ -444,14 +545,14 @@ public class FamilyParentActivity extends Activity {
                              java.util.function.Supplier<LocalTime> wsNow, java.util.function.Supplier<LocalTime> weNow,
                              java.util.function.BiConsumer<LocalTime, LocalTime> set) {
         if (ws == null || we == null) {
-            row(days + ": same hours  (change)", () -> {
+            row(getString(R.string.family_weekend_same, days), () -> {
                 set.accept(start, end);
                 render();
             });
             return;
         }
-        String now = ws.equals(we) ? "none" : ws.format(CLOCK) + " to " + we.format(CLOCK);
-        row(days + ": " + now + "  (same as every day)", () -> {
+        String now = ws.equals(we) ? getString(R.string.family_weekend_none) : getString(R.string.family_range, ws.format(CLOCK), we.format(CLOCK));
+        row(getString(R.string.family_weekend_row, days, now), () -> {
             set.accept(null, null);
             render();
         });
@@ -461,11 +562,11 @@ public class FamilyParentActivity extends Activity {
     /** Two rows, "Starts at" and "Ends at": Left and Right move each by 15 minutes, OK moves it later. */
     private void timeRows(String indent, java.util.function.Supplier<LocalTime> start,
                           java.util.function.Supplier<LocalTime> end, java.util.function.BiConsumer<LocalTime, LocalTime> set) {
-        String hint = "Left and Right move it by 15 minutes.";
-        row(indent + "Starts at " + start.get().format(CLOCK), () -> set.accept(start.get().plusMinutes(15), end.get()),
+        String hint = getString(R.string.family_time_hint);
+        row(getString(R.string.family_time_starts, indent, start.get().format(CLOCK)), () -> set.accept(start.get().plusMinutes(15), end.get()),
                 () -> set.accept(start.get().minusMinutes(15), end.get()),
                 () -> set.accept(start.get().plusMinutes(15), end.get()), hint);
-        row(indent + "Ends at " + end.get().format(CLOCK), () -> set.accept(start.get(), end.get().plusMinutes(15)),
+        row(getString(R.string.family_time_ends, indent, end.get().format(CLOCK)), () -> set.accept(start.get(), end.get().plusMinutes(15)),
                 () -> set.accept(start.get(), end.get().minusMinutes(15)),
                 () -> set.accept(start.get(), end.get().plusMinutes(15)), hint);
     }
@@ -478,10 +579,11 @@ public class FamilyParentActivity extends Activity {
         return choices[0];
     }
 
-    /** " · weekends 9:00 AM to 11:00 AM" when the weekend has its own hours. */
-    private static String weekendText(LocalTime ws, LocalTime we) {
-        if (ws == null || we == null) return "";
-        return ws.equals(we) ? " · none on weekends" : " · weekends " + ws.format(CLOCK) + " to " + we.format(CLOCK);
+    /** "8:30 PM to 7:00 AM", with " · weekends 9:00 AM to 11:00 AM" when the weekend has its own hours. */
+    private String rangeText(LocalTime s, LocalTime e, LocalTime ws, LocalTime we) {
+        if (ws == null || we == null) return getString(R.string.family_range, s.format(CLOCK), e.format(CLOCK));
+        return ws.equals(we) ? getString(R.string.family_range_none_weekend, s.format(CLOCK), e.format(CLOCK))
+                : getString(R.string.family_range_weekend, s.format(CLOCK), e.format(CLOCK), ws.format(CLOCK), we.format(CLOCK));
     }
 
     private void setBed(LocalTime start, LocalTime end) {
@@ -491,7 +593,7 @@ public class FamilyParentActivity extends Activity {
 
     /** Each app's daily limit; OK moves it to the next choice. Today's use shows beside it. */
     private void renderLimits() {
-        heading.setText("Daily limits" + forWhom());
+        heading.setText(editing == null ? getString(R.string.family_limits_heading) : getString(R.string.family_limits_heading_for, store.profileName(editing)));
         PackageManager pm = getPackageManager();
         Set<String> always = store.alwaysOpen();
         java.util.Map<String, Integer> limits = store.limits();
@@ -502,8 +604,7 @@ public class FamilyParentActivity extends Activity {
             Integer limit = limits.get(pkg);
             Long sec = used.get(pkg);
             long u = sec == null ? 0 : sec / 60;
-            String text = ri.loadLabel(pm) + ": " + (limit == null ? "no limit"
-                    : hm(limit) + " a day  (" + (u >= limit ? "used up today" : hm(u) + " used today") + ")");
+            String text = getString(R.string.family_label_value, ri.loadLabel(pm), limitText(limit, u));
             int now = limit == null ? 0 : limit;
             row(text, () -> setLimit(pkg, cycle(LIMIT_CHOICES, now)), () -> stepLimit(pkg, -1),
                     () -> stepLimit(pkg, 1), null);
@@ -515,13 +616,17 @@ public class FamilyParentActivity extends Activity {
             Integer limit = limits.get(key);
             Long sec = used.get(key);
             long u = sec == null ? 0 : sec / 60;
-            row(FamilyTileActivity.label(this, t[0]) + ": " + (limit == null ? "no limit"
-                    : hm(limit) + " a day  (" + (u >= limit ? "used up today" : hm(u) + " used today") + ")"),
+            row(getString(R.string.family_label_value, FamilyTileActivity.label(this, t[0]), limitText(limit, u)),
                     () -> setLimit(key, cycle(LIMIT_CHOICES, limit == null ? 0 : limit)),
                     () -> stepLimit(key, -1), () -> stepLimit(key, 1), null);
         }
-        note("When an app's time for the day is used up, it asks for the PIN, even an Always open app. The time counts "
-                + "while the app is on screen, and the day starts at midnight.");
+        note(getString(R.string.family_limits_note));
+    }
+
+    /** "no limit", or "1 h a day  (used up today)" / "1 h a day  (20 min used today)". */
+    private String limitText(Integer limit, long u) {
+        if (limit == null) return getString(R.string.family_limit_none);
+        return u >= limit ? getString(R.string.family_limit_used_up, hm(limit)) : getString(R.string.family_limit_used, hm(limit), hm(u));
     }
 
     /** Same screen, same row: render() keeps the focused row's place. */
@@ -543,30 +648,25 @@ public class FamilyParentActivity extends Activity {
         return choices[0];
     }
 
-    /** " for Sam" while editing a child's rules. */
-    private String forWhom() {
-        return editing == null ? "" : " for " + store.profileName(editing);
-    }
-
-    private static String hm(long m) {
-        if (m < 60) return m + " min";
-        return m / 60 + " h" + (m % 60 == 0 ? "" : " " + m % 60 + " min");
+    private String hm(long m) {
+        if (m < 60) return getString(R.string.family_duration_min, m);
+        return m % 60 == 0 ? getString(R.string.family_duration_h, m / 60) : getString(R.string.family_duration_h_min, m / 60, m % 60);
     }
 
     /** Each app: PIN, free time, or always open; OK moves it to the next. */
     private void renderAppLocks() {
-        heading.setText("App locks" + forWhom());
+        heading.setText(editing == null ? getString(R.string.family_locks_heading) : getString(R.string.family_locks_heading_for, store.profileName(editing)));
         PackageManager pm = getPackageManager();
         Set<String> always = store.alwaysOpen();
         for (ResolveInfo ri : leanbackApps()) {
             String pkg = ri.activityInfo.packageName;
             if (always.contains(pkg)) continue;
             int access = store.access(pkg);
-            row(ri.loadLabel(pm) + ": " + ACCESS_TEXT[access], () -> setAccess(pkg, (access + 1) % ACCESS_TEXT.length),
+            row(getString(R.string.family_label_value, ri.loadLabel(pm), getString(ACCESS_TEXT[access])), () -> setAccess(pkg, (access + 1) % ACCESS_TEXT.length),
                     () -> setAccess(pkg, Math.max(0, store.access(pkg) - 1)),
                     () -> setAccess(pkg, Math.min(ACCESS_TEXT.length - 1, store.access(pkg) + 1)), null);
         }
-        note("PIN: always asks. Free time: open in the free window, PIN otherwise. Always open: never asks.");
+        note(getString(R.string.family_locks_note));
     }
 
     private void stepAvatar(String id, int dir) {
@@ -583,36 +683,35 @@ public class FamilyParentActivity extends Activity {
 
     /** The looks built into the app; picking one rewrites the theme and Home rebuilds when it next shows. */
     private void renderThemes() {
-        heading.setText("Theme");
+        heading.setText(getString(R.string.family_theme_heading));
         String current = FamilyLooks.current(this);
         for (String name : FamilyLooks.names(this)) {
             boolean on = name.equals(current);
             row((on ? "✓  " : "     ") + FamilyLooks.label(name), () -> {
                 if (on) return;
-                heading.setText("Theme: applying " + FamilyLooks.label(name) + "…");
+                heading.setText(getString(R.string.family_theme_applying, FamilyLooks.label(name)));
                 new Thread(() -> {
                     boolean ok = FamilyLooks.apply(this, name);
                     runOnUiThread(() -> {
                         if (isFinishing() || isDestroyed()) return;
                         if (screen == THEMES) render();
-                        if (!ok) heading.setText("Theme: couldn't apply " + FamilyLooks.label(name));
+                        if (!ok) heading.setText(getString(R.string.family_theme_failed, FamilyLooks.label(name)));
                     });
                 }, "family-look").start();
             });
         }
-        note("Changes the wallpaper, colours and clock. The tiles, PIN rules and remote buttons stay as they are."
-                + " Home shows the new look when you go back to it.");
+        note(getString(R.string.family_theme_note));
     }
 
     private void renderInputs() {
-        heading.setText("Input tiles" + forWhom());
+        heading.setText(editing == null ? getString(R.string.family_parent_input_tiles) : getString(R.string.family_inputs_heading_for, store.profileName(editing)));
         Set<String> locked = store.lockedInputs();
         Map<String, String> inputs = store.inputs();
         List<String[]> tv = FamilyTileActivity.tvInputs(this);
         for (String[] t : FamilyTileActivity.INPUT_TILES) {
             String key = t[0], label = FamilyTileActivity.label(this, key), suffix = inputs.get(key);
             // OK steps through: none, then each of the TV's inputs.
-            row(label + ": " + (suffix == null ? "not shown" : FamilyTileActivity.inputName(this, suffix)), () -> {
+            row(getString(R.string.family_label_value, label, suffix == null ? getString(R.string.family_inputs_not_shown) : FamilyTileActivity.inputName(this, suffix)), () -> {
                 int at = -1;
                 for (int i = 0; i < tv.size(); i++) if (tv.get(i)[0].equals(suffix)) at = i;
                 store.setInput(key, at + 1 < tv.size() ? tv.get(at + 1)[0] : null);
@@ -620,14 +719,13 @@ public class FamilyParentActivity extends Activity {
             });
             if (suffix != null) {
                 boolean on = locked.contains(key);
-                row("    " + label + " needs the PIN: " + (on ? "yes" : "no"), () -> {
+                row(getString(on ? R.string.family_inputs_needs_pin_yes : R.string.family_inputs_needs_pin_no, label), () -> {
                     store.setInputLocked(key, !on);
                     render();
                 });
             }
         }
-        note("Each tile on Home opens one of the TV's inputs. OK on a tile's line moves it to the next input, then to"
-                + " not shown. A tile that isn't shown is hidden from Home.");
+        note(getString(R.string.family_inputs_note));
     }
 
     // Actions -------------------------------------------------------------------------------------------------
@@ -678,12 +776,12 @@ public class FamilyParentActivity extends Activity {
 
     private String windowText() {
         LocalTime s = store.windowStart(), e = store.windowEnd();
-        if (s.equals(e)) return "off";
-        String t = s.format(CLOCK) + " to " + e.format(CLOCK) + weekendText(store.windowWeekendStart(), store.windowWeekendEnd());
-        if (!store.windowOn()) return t + " (off)";
+        if (s.equals(e)) return getString(R.string.family_off);
+        String t = rangeText(s, e, store.windowWeekendStart(), store.windowWeekendEnd());
+        if (!store.windowOn()) return getString(R.string.family_range_off, t);
         java.time.LocalDate skip = store.windowSkip();
         if (skip != null && !skip.isBefore(java.time.LocalDate.now(store.zone()))) {
-            return t + " (skipping " + DateTimeFormatter.ofPattern("EEE", Locale.US).format(skip) + ")";
+            return getString(R.string.family_range_skipping, t, DateTimeFormatter.ofPattern("EEE", Locale.US).format(skip));
         }
         return t;
     }

@@ -39,6 +39,11 @@
   message to the screen from an automation. The parent page also installs as a Home Assistant add-on.
 - **A parent page for your phone** (optional, self-hosted): what is on now, the rules, a week of screen time,
   messages to the screen, a volume limit, a sleep timer and a full remote.
+- **TV health.** The Parent area lists what keeps the rules working (the PIN gatekeeper, the Home button, show
+  titles) and turns a part back on with Fix; the parent page shows the same and alerts when one goes off.
+- **Updates from the TV.** Parent area, This TV, Check for updates, then Install on the TV's own prompt. The update
+  comes from your parent page if you run one, or from this project's releases, checked against its checksum and
+  signing key.
 
 The TV keeps working when the page is down: its own Parent area, behind the PIN, does everything the page does
 except the remote.
@@ -100,7 +105,8 @@ Every change it makes on the TV can be undone: `family/tools/restore-stock.sh` p
 
 ## Privacy
 
-The launcher only talks to your own server, and only if you set one up; without it, nothing reaches the network.
+The launcher only talks to your own server, and only if you set one up; without it, nothing reaches the network
+unless a parent presses Check for updates, which asks GitHub for this project's latest release.
 It reads which app is in front and the title its player reports, never the picture, except for a snapshot a
 parent asks for from the page. It has no analytics, ads or accounts of its own. The TV's own software is a
 separate matter: the debloat list turns off the vendor's preloads, and a DNS blocker such as Pi-hole helps with

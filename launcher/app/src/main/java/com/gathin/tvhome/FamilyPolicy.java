@@ -336,10 +336,8 @@ final class FamilyPolicy {
         return 0.15f + 0.10f * (WIND_DOWN_MINUTES - minutesAway);
     }
 
-    /** "25 min left", "1 h 10 min left", or "Time's up". */
-    static String timeLeftText(long secs) {
-        if (secs <= 0) return "Time's up";
-        long m = (secs + 59) / 60;
-        return (m >= 60 ? m / 60 + " h" + (m % 60 > 0 ? " " + m % 60 + " min" : "") : m + " min") + " left";
+    /** Whole minutes left, rounded up; 0 means time's up. FamilyTiles words it ("25 min left", "1 h 10 min left"). */
+    static int minutesLeft(long secs) {
+        return secs <= 0 ? 0 : (int) ((secs + 59) / 60);
     }
 }

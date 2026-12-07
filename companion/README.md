@@ -37,7 +37,7 @@ within a minute. Open the page, log in, and pair the remote from the Remote tab 
 | `COOKIE_SECURE=1` | Marks the session cookie Secure. Set automatically behind a proxy that sends `X-Forwarded-Proto: https`. |
 | `NTFY_URL`, `NTFY_TOKEN_FILE` | Optional phone alerts through [ntfy](https://ntfy.sh): the topic URL (pick a long random topic on ntfy.sh, or use your own server), and a file holding an access token if the server needs one. |
 | `DISCORD_WEBHOOK_FILE` | Optional: the same alerts to a Discord channel, from a file holding its webhook URL. |
-| `NOTIFY_EVENTS` | Which alerts: `ask` (a child pressed Ask a parent), `lockout` (too many wrong PINs), `weekly` (the summary below) and `silent` (the remote sees the screen on, but the launcher hasn't reported for 10 minutes, so the PIN may be off; needs `TV_IP` and a paired remote) and `pin` (a new parent PIN was set from the page). All five by default. |
+| `NOTIFY_EVENTS` | Which alerts: `ask` (a child pressed Ask a parent), `lockout` (too many wrong PINs), `weekly` (the summary below) and `silent` (the remote sees the screen on, but the launcher hasn't reported for 10 minutes, so the PIN may be off; needs `TV_IP` and a paired remote), `pin` (a new parent PIN was set from the page) and `health` (the TV reports a protection newly off: the PIN gatekeeper, the Home button, show titles, the self-repair permission, the home screen or the PIN). All six by default. |
 | `WEEKLY_SUMMARY` | When the weekly summary goes out, in the server's time zone (`TZ`): `sun 19:00` by default, or `off`. Screen time for the last seven days, the top apps, the busiest day and how often a child asked. `python3 server.py --data <dir> --summary` prints it. |
 | `PAGE_URL` | The page's address, so an alert opens it. |
 | `HA_TOKEN_FILE` | Optional: turns on the Home Assistant routes under `/ha/`, with a token of their own (`openssl rand -hex 32`). See below. |
@@ -87,6 +87,16 @@ of the document is the household's, used when nobody picked a name on the TV. Th
 in its status (`profile`), each profile's minutes used today (`used_by`, with `_` for the household's), and marks
 each "app" line in the activity log with the child's name; the weekly summary lists screen time by child. The
 `profile` command (`/api/command`, value a child's id or `""`) sets who is watching from the page.
+
+## Updates for the TV
+
+The page can offer the TV a new launcher build, so updates need no computer by the TV. `family/tools/offer-update.sh
+<MAJOR.MINOR.PATCH> <data folder>` builds that version and puts it in the data folder's `update/` (`update.apk` and
+`update.json`, with its version and SHA-256). The launcher asks `/tv/update` once a day, or at once from Parent area,
+This TV, Check for updates, and fetches `/tv/update.apk`, both with its bearer token. It installs only after a parent
+presses the update row and then Install on Android's own prompt, and it refuses a file whose checksum, signing key or
+version isn't the one offered. The build must be signed with the key the TV's launcher was installed with. An
+unpaired launcher looks at this project's GitHub releases instead, only when a parent presses Check for updates. Remove `update/` to withdraw an offer.
 
 ## Files
 

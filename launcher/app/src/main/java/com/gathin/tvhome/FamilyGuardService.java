@@ -234,7 +234,7 @@ public class FamilyGuardService extends AccessibilityService {
                         return;
                     }
                     new FamilyStore(this).setPinHash(stored, length);
-                    android.widget.Toast.makeText(this, "The parent PIN was changed from the parent page",
+                    android.widget.Toast.makeText(this, R.string.family_guard_pin_changed,
                             android.widget.Toast.LENGTH_LONG).show();
                     done(id, true, "The TV has the new PIN");
                     break;
@@ -362,7 +362,7 @@ public class FamilyGuardService extends AccessibilityService {
             String key = at + "/" + m;
             if (!key.equals(sleepWarned)) {
                 sleepWarned = key;
-                showWarning("The TV turns off in " + m + (m == 1 ? " minute" : " minutes"), 15_000);
+                showWarning(getResources().getQuantityString(R.plurals.family_guard_sleep_warning, m, m), 15_000);
             }
         }
     }
@@ -416,6 +416,7 @@ public class FamilyGuardService extends AccessibilityService {
                 if (scope == null ? who == null : scope.equals(who)) j.put("used", u);
             }
             if (by.length() > 0) j.put("used_by", by);
+            j.put("health", FamilyHealth.off(this));   // what is off (TV health), for the page and its alert
             String s = j.toString();
             long now = android.os.SystemClock.elapsedRealtime();
             if (s.equals(lastStatus) && now - lastStatusAt < 60_000) return;
@@ -787,7 +788,7 @@ public class FamilyGuardService extends AccessibilityService {
     private boolean warnBedtime(FamilyStore store, FamilyPolicy policy, ZonedDateTime now) {
         long left = policy.bedtimeMinutesAway(now);
         if (left < 0) return false;
-        return warnAt(store, left, "bed/" + now.toLocalDate(), m -> "Bedtime in " + m + (m == 1 ? " minute" : " minutes"));
+        return warnAt(store, left, "bed/" + now.toLocalDate(), m -> getResources().getQuantityString(R.plurals.family_guard_bed_warning, m, m));
     }
 
     /** At each warning minute before an app's daily limit runs out, unless it was opened with the PIN. */
@@ -798,7 +799,7 @@ public class FamilyGuardService extends AccessibilityService {
         LocalDate day = store.today();
         String app = label(pkg);
         return warnAt(store, (seconds + 59) / 60, "limit/" + pkg + "/" + day,
-                m -> m + (m == 1 ? " minute" : " minutes") + " of " + app + " left today");
+                m -> getResources().getQuantityString(R.plurals.family_guard_limit_warning, m, m, app));
     }
 
     /** An app open only because of free time (the window or Free time now) gets a banner at each warning minute
@@ -809,7 +810,7 @@ public class FamilyGuardService extends AccessibilityService {
         long left = policy.freeMinutesLeft(now);
         // A Free time now gets its own key, so it warns even on a day the window already warned.
         String key = policy.bonusMinutesLeft(now) == left ? "bonus" + store.bonusUntil() : "free/" + now.toLocalDate();
-        warnAt(store, left, key, m -> "Free time ends in " + m + " minutes");
+        warnAt(store, left, key, m -> getResources().getQuantityString(R.plurals.family_guard_free_warning, m, m));
     }
 
     /** Shows the banner for the warning minute that minutesLeft falls on, once per key; true when one applies. */

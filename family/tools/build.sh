@@ -9,4 +9,12 @@ HOUSEHOLD=()
 # The signing key in work/signing (gitignored) when there is one, so each build installs over the last;
 # otherwise the build image's own debug key.
 [ -z "${HOST_KEY_DIR:-}" ] && [ -d work/signing ] && export HOST_KEY_DIR=$PWD/work/signing
-tools/docker-build.sh launcher ${HOUSEHOLD[@]+"${HOUSEHOLD[@]}"} testReleaseUnitTest lintRelease assembleRelease
+# FAMILY_VERSION=1.3.0 names the build and numbers it as release.yml does, so an update offered by the parent page
+# (family/tools/offer-update.sh) is newer than what the TV runs.
+VERSION=()
+if [ -n "${FAMILY_VERSION:-}" ]; then
+  [[ $FAMILY_VERSION =~ ^([0-9]+)\.([0-9]{1,2})\.([0-9]{1,2})$ ]] || { echo "FAMILY_VERSION must be MAJOR.MINOR.PATCH" >&2; exit 2; }
+  VERSION=(-PfamilyVersionName="$FAMILY_VERSION"
+           -PfamilyVersionCode=$((100000 + 10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#${BASH_REMATCH[3]})))
+fi
+tools/docker-build.sh launcher ${HOUSEHOLD[@]+"${HOUSEHOLD[@]}"} ${VERSION[@]+"${VERSION[@]}"} testReleaseUnitTest lintRelease assembleRelease
