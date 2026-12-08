@@ -140,7 +140,7 @@
     <string name="family_pin_denied">A parent said not now.</string>
     <string name="family_pin_why_locked">The TV is locked</string>
     <string name="family_pin_why_bedtime">Bedtime</string>
-    <string name="family_pin_why_bedtime_until">Bedtime until %1$s</string>
+    <string name="family_pin_why_bedtime_ends">Bedtime ends %1$s</string>
     <string name="family_pin_why_limit">Time\'s up for today</string>
     <string name="family_pin_why_opens">Opens without the PIN %1$s</string>
     <string name="family_pin_welcome_title">Welcome: choose a parent PIN</string>

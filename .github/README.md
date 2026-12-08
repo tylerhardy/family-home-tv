@@ -52,7 +52,7 @@ except the remote.
 
 <table>
   <tr>
-    <td width="50%"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/tv/pin.jpg" alt="The PIN screen: the app's picture and name, why it is locked (bedtime until 7:00 AM), a number pad, and Ask a parent"></td>
+    <td width="50%"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/tv/pin.jpg" alt="The PIN screen: the app's picture and name, why it is locked (bedtime ends tomorrow at 7:00 AM), a number pad, and Ask a parent"></td>
     <td width="50%"><img src="https://github.com/tylerhardy/family-home-tv/raw/main/family/art/tv/ask.jpg" alt="Ask a parent: four cards to say why, from homework done to just asking"></td>
   </tr>
   <tr>
