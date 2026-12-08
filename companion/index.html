@@ -71,7 +71,17 @@ details.more > summary { cursor: pointer; padding: 10px 0; color: var(--mut); }
 .extra button { padding: 4px 10px; min-height: 32px; }
 #toast { position: fixed; left: 50%; bottom: max(20px, env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--fg); color: var(--bg); padding: 10px 16px; border-radius: 10px; font-size: 14px; z-index: 3; max-width: calc(100% - 32px); }
 .warn { color: var(--warn); }
-#ask { border-color: var(--accent); border-width: 2px; }
+#ask { border: 2px solid var(--accent); border-radius: 16px; background: var(--card); color: var(--fg); padding: 20px; width: min(440px, calc(100% - 32px)); }
+#ask[open] { display: flex; flex-direction: column; gap: 14px; }
+#ask::backdrop { background: rgba(0, 0, 0, .45); }
+#ask h2 { margin: 0; }
+#ask .later { border: 0; background: transparent; color: var(--mut); min-height: 40px; }
+#ask-bar { border: 0; border-radius: 10px; background: var(--warn); color: var(--on-accent); font-weight: 600; min-height: 40px; padding: 8px 12px; text-align: left; font-size: 15px; }
+#tv-ctl { display: flex; flex-direction: column; gap: 12px; }
+#tv-ctl input[type=range] { width: 100%; margin: 0; }
+#tv-ctl > .row:first-child { min-height: 0; }
+#ctl-slot:empty { display: none; }
+.row > span > h2 + .sub, .row > span > h2 + span { display: block; line-height: 1.35; margin-top: 6px; }
 .big { font-size: 20px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
 .btns { display: flex; gap: 12px; }
 .btns button { flex: 1; min-height: 48px; font-size: 17px; }
@@ -135,21 +145,24 @@ button.week-row { width: 100%; min-height: 0; background: none; border: 0; borde
   <div class="top">
     <header><h1>Family Home TV</h1><div id="status">Loading…</div></header>
     <nav role="tablist" aria-label="Sections">
-      <button role="tab" id="t-now" data-tab="now">Now<span class="count" id="ask-count" hidden>1</span></button>
+      <button role="tab" id="t-now" data-tab="now">Today<span class="count" id="ask-count" hidden>1</span></button>
       <button role="tab" id="t-remote" data-tab="remote">Remote</button>
       <button role="tab" id="t-rules" data-tab="rules">Rules</button>
       <button role="tab" id="t-activity" data-tab="activity">Activity</button>
       <button role="tab" id="t-tv" data-tab="tv">TV</button>
     </nav>
+    <button id="ask-bar" hidden></button>
   </div>
 
   <!-- Now -->
-  <section id="ask" data-tab="now" aria-labelledby="h-ask" aria-live="polite" hidden>
+  <!-- A PIN request: a bar under the tabs while one is open, and in front of the page when a child asks -->
+  <dialog id="ask" aria-labelledby="h-ask">
     <h2 id="h-ask">PIN request</h2>
     <div><div class="big" id="ask-app"></div><div class="sub" id="ask-when"></div></div>
     <div class="btns"><button class="primary" id="ask-allow">Allow</button><button id="ask-deny">Not now</button></div>
-    <div class="chips" style="margin-top:8px" role="group" aria-label="Allow for a while"><button data-allow="15">15 min</button><button data-allow="30">30 min</button><button data-allow="60">1 h</button></div>
-  </section>
+    <div class="chips" role="group" aria-label="Allow for a while"><button data-allow="15">15 min</button><button data-allow="30">30 min</button><button data-allow="60">1 h</button></div>
+    <button id="ask-later" class="later">Later</button>
+  </dialog>
 
   <section data-tab="now" aria-labelledby="h-on">
     <h2 id="h-on">On the TV</h2>
@@ -163,16 +176,30 @@ button.week-row { width: 100%; min-height: 0; background: none; border: 0; borde
   </section>
 
 
-  <section data-tab="now" aria-labelledby="h-now">
-    <h2 id="h-now">Right now</h2>
-    <div class="row"><span>Lock the TV<br><span class="sub" id="lock-sub">Everything asks for the PIN, always-open apps too</span></span>
+  <section data-tab="now" aria-labelledby="h-lock">
+    <div class="row"><span><h2 id="h-lock">Lock the TV</h2><span class="sub" id="lock-sub">Everything asks for the PIN, always-open apps too</span></span>
       <button class="switch" id="locked" role="switch" aria-checked="false" aria-label="Lock the TV"></button></div>
+  </section>
+
+  <section data-tab="now" aria-labelledby="h-bonus">
+    <h2 id="h-bonus">Free time now</h2>
     <div id="bonus-on-row"><div class="row"><span id="bonus-text"></span><button id="bonus-end">End it</button></div>
       <div class="chips" id="bonus-adjust"><button data-add="-15">−15 min</button><button data-add="-5">−5 min</button><button data-add="5">+5 min</button><button data-add="15">+15 min</button><button data-add="30">+30 min</button></div></div>
-    <div id="bonus-start"><div class="sub" style="margin-bottom:8px">Free time now, after chores or homework: Free time apps open without the PIN</div>
+    <div id="bonus-start"><div class="sub" style="margin-bottom:8px">After chores or homework: Free time apps open without the PIN</div>
       <div class="chips"><button data-min="30">30 min</button><button data-min="60">1 h</button><button data-min="90">1.5 h</button><button data-min="120">2 h</button></div></div>
+  </section>
+
+  <section data-tab="now" aria-labelledby="h-msg">
+    <h2 id="h-msg">Message the TV</h2>
     <form id="msg-form" autocomplete="off"><input id="msg-text" maxlength="140" placeholder="e.g. Dinner in 5 minutes" aria-label="Message to the TV"><button class="primary" type="submit">Send</button></form>
     <div class="sub" id="msg-last" hidden></div>
+  </section>
+
+  <section data-tab="now" aria-labelledby="h-sleep">
+    <h2 id="h-sleep">Sleep timer</h2>
+    <div id="sleep-on" class="row" hidden><span id="sleep-text"></span><button id="sleep-cancel">Cancel</button></div>
+    <div id="sleep-start"><div class="sub" style="margin-bottom:8px">The TV warns at 5 and 1 minutes, then turns off</div>
+      <div class="chips"><button data-sleep="15">15 min</button><button data-sleep="30">30 min</button><button data-sleep="60">1 h</button><input type="time" id="sleep-at" aria-label="Turn off at"><button id="sleep-at-go">Set</button></div></div>
   </section>
 
   <!-- Remote -->
@@ -194,6 +221,7 @@ button.week-row { width: 100%; min-height: 0; background: none; border: 0; borde
       <div class="mid"><button class="rk" data-key="menu" aria-label="Menu"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button><button class="rk" data-key="mute" aria-label="Mute"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 9l5 6M22 9l-5 6"/></svg></button></div>
       <div class="rocker"><button data-key="ch_up" aria-label="Channel up"><svg style="width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 15l6-6 6 6"/></svg></button><span>CH</span><button data-key="ch_down" aria-label="Channel down"><svg style="width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button></div>
     </div>
+    <div id="ctl-slot"></div>
     <div class="dpad-wrap">
       <button class="mode left" id="touch-mode" aria-pressed="false" aria-label="Touchpad"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11V5a2 2 0 0 1 4 0v6"/><path d="M13 9a2 2 0 0 1 4 0v3a7 7 0 0 1-7 7h-.5A5 5 0 0 1 5 16l-1.5-3a1.6 1.6 0 0 1 2.8-1.6L9 14"/></svg></button>
       <button class="mode right" id="num-mode" aria-pressed="false">123</button>
@@ -223,15 +251,15 @@ button.week-row { width: 100%; min-height: 0; background: none; border: 0; borde
     </div>
   </section>
 
-  <section data-tab="remote" aria-labelledby="h-ctl">
-    <h2 id="h-ctl">More controls</h2>
-    <div class="row"><label for="vol">Volume <span class="sub" id="vol-now"></span></label></div>
-    <input type="range" id="vol" min="0" max="100" step="1" aria-label="Volume">
-    <div class="sub">Straight to an input, without the PIN</div>
-    <div class="row"><select id="input" aria-label="Input"></select><button id="input-go">Switch</button></div>
-    <div id="sleep-on" class="row" hidden><span id="sleep-text"></span><button id="sleep-cancel">Cancel</button></div>
-    <div id="sleep-start"><div class="sub" style="margin-bottom:8px">Sleep timer: the TV warns at 5 and 1 minutes, then turns off</div>
-      <div class="chips"><button data-sleep="15">15 min</button><button data-sleep="30">30 min</button><button data-sleep="60">1 h</button><input type="time" id="sleep-at" aria-label="Turn off at"><button id="sleep-at-go">Set</button></div></div>
+  <!-- Volume and input work through the TV's launcher, paired remote or not: in the remote card once it is paired -->
+  <section data-tab="remote" id="ctl" aria-labelledby="h-ctl">
+    <h2 id="h-ctl">Volume and input</h2>
+    <div id="tv-ctl">
+      <div class="row"><label for="vol">Volume <span class="sub" id="vol-now"></span></label></div>
+      <input type="range" id="vol" min="0" max="100" step="1" aria-label="Volume">
+      <div class="row"><select id="input" aria-label="Input, straight there without the PIN"></select><button id="input-go">Switch</button></div>
+      <div class="sub">Straight to an input, without the PIN</div>
+    </div>
   </section>
 
   <!-- Rules -->
@@ -758,8 +786,10 @@ function render() {
   $("msg-last").hidden = !doc.message;
   if (doc.message) $("msg-last").textContent = "Last message: “" + doc.message.text + "” at " + clock(doc.message.at);
   const ask = doc.ask;
-  $("ask").hidden = !ask; $("ask-count").hidden = !ask;
+  $("ask-count").hidden = !ask; $("ask-bar").hidden = !ask;
+  showAsk(ask);
   if (ask) {
+    $("ask-bar").textContent = (ask.asked ? "Asking for you: " : "Waiting for the PIN: ") + ask.label + " · Answer";
     $("h-ask").textContent = ask.asked ? "Asking for you" : "Waiting for the PIN";
     $("ask-app").textContent = (ask.who ? ask.who + ": open " : "Open ") + ask.label + "?" + (ask.reason ? " “" + ask.reason + "”" : "");
     $("ask-when").textContent = (ask.asked ? "Asked at " : "On screen since ") + clock(ask.at) + " · Allow: until they leave the app. Or allow for a while:";
@@ -1072,6 +1102,7 @@ async function answer(a, minutes) {
     msg = r.ok ? (a === "allow" ? ask.label + " opens on the TV" + (minutes ? " for " + mins(minutes) : "") : "Told the TV no")
       : r.status === 409 ? "That PIN screen is gone. Showing the latest." : "Not sent (" + r.status + ")";
   } catch (e) { msg = "Not sent: can't reach the server"; }
+  if ($("ask").open) $("ask").close();
   toast(msg); load();
 }
 let cmdWanted = null, cmdAt = 0, volDragging = false;
@@ -1147,6 +1178,18 @@ $("msg-form").onsubmit = async e => {
     $("msg-text").value = ""; toast("Sent · on the TV in a few seconds"); load();
   } catch (_) { toast("Not sent: can't reach the server"); }
 };
+// A child's Ask a parent opens the dialog once; Later closes it and the bar under the tabs reopens it. A PIN screen
+// nobody has asked from yet (often a parent about to type the PIN) shows the bar only.
+let askShown = null;
+function showAsk(ask) {
+  const d = $("ask");
+  if (!ask) { askShown = null; if (d.open) d.close(); return; }
+  const key = ask.id + (ask.asked ? ":asked" : "");
+  if (ask.asked && askShown !== key && !d.open) { try { d.showModal(); } catch (_) { d.setAttribute("open", ""); } }
+  askShown = key;
+}
+$("ask-bar").onclick = () => { if (!$("ask").open) $("ask").showModal(); };
+$("ask-later").onclick = () => $("ask").close();
 $("ask-allow").onclick = () => answer("allow");
 for (const b of document.querySelectorAll("[data-allow]")) b.onclick = () => answer("allow", Number(b.dataset.allow));
 $("ask-deny").onclick = () => answer("deny");
@@ -1187,6 +1230,9 @@ function renderRemote() {
   const rc = doc.remote || {};
   $("pair").hidden = !!rc.paired;
   $("remote").hidden = !rc.paired;
+  $("ctl").hidden = !!rc.paired;
+  const home = rc.paired ? $("ctl-slot") : $("ctl");
+  if ($("tv-ctl").parentNode !== home) home.appendChild($("tv-ctl"));
   if (!rc.paired) { $("pair-form").hidden = !rc.pairing; $("pair-intro").hidden = !!rc.pairing; return; }
   const st = $("rc-state");
   st.textContent = rc.connected ? (rc.on === false ? "Connected · screen off" : "Connected")

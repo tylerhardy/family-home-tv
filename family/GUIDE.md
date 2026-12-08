@@ -53,7 +53,7 @@ One set of rules for everyone is the default, and nothing changes until you add 
   dimming, the volume limit, the theme and the PIN.
 - **Who's watching?** When the TV wakes after a standby as long as the relock time, it shows the children's names
   and **Everyone**. A child picks their own name; there is no PIN for it, so a child could pick a sibling's. A
-  **Who's watching** tile on Home changes it later, and so does the companion app's Now tab.
+  **Who's watching** tile on Home changes it later, and so does the companion app's Today tab.
 - **Everyone, or nobody picked**, uses the household's rules: the ones you set with **Rules for: Everyone**.
 - The companion app's **Activity** tab shows each child's screen time apart, the weekly summary lists it by child, and Ask
   a parent says which child is asking.
