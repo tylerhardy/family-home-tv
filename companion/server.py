@@ -76,7 +76,7 @@ import atvremote
 HERE = Path(__file__).resolve().parent
 VERSION_NAME = re.compile(r"^[0-9][0-9A-Za-z.+-]{0,39}$")
 # This page's own version, shown on its TV tab. A release bumps it with the add-on's (tests check they match).
-PAGE_VERSION = "1.3.9"
+PAGE_VERSION = "1.4.0"
 FIRST_REMOTE_UPDATE = 110302   # the first launcher that knows the update command
 PKG = re.compile(r"^[A-Za-z0-9_.]{1,200}(/[A-Za-z0-9_.$]{1,200})?$")
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -109,6 +109,7 @@ DEFAULTS = {
     "limits": None,               # daily limits: {package: minutes a day}; null until the TV sends them
     "bed_on": True,               # bedtime: every night from bed_start to bed_end everything asks for the PIN
     "bed_dim": True,              # the screen dims over the five minutes before bedtime
+    "restart_weekly": False,      # the TV restarts early on Sunday while in standby (its audio service wedges)
     "bed_off": 0,                 # minutes after bedtime starts that the TV turns off (sleep timer); 0 for never
     "bed_start": "00:00",         # start equal to end: no bedtime set
     "bed_end": "00:00",
@@ -129,7 +130,7 @@ BED_OFF_CHOICES = (0, 15, 30, 60)  # the launcher's FamilyPolicy.BED_OFF_CHOICES
 ALLOW_MINUTES = (15, 30, 60)      # an Allow for this long; none for the visit
 PIN_ITERATIONS = 20_000          # the launcher's FamilyPin.ITERATIONS
 PIN_FORMAT = re.compile(r"^[0-9]{4,8}$")
-COMMANDS = ("home", "off", "on", "volume", "mute", "unmute", "input", "menu", "sources", "profile")
+COMMANDS = ("home", "off", "on", "volume", "mute", "unmute", "input", "menu", "sources", "profile", "restart")
 # Remote keys the TV's remote service drops (its key map lacks them) or never sends: the launcher opens their
 # panel instead, as a command.
 VIA_LAUNCHER = {"menu": "menu", "input": "sources"}
@@ -137,7 +138,7 @@ MSG_MAX, MSG_TTL = 140, 300
 WAIT_S = 45                       # under Cloudflare's 100 s and Traefik's timeouts
 ACTIVITY_DAYS, ACTIVITY_MAX = 8, 5000
 SNAP_MAX, SNAP_KEEP, SNAP_ASK_S = 4 * 1024 * 1024, 600, 60
-EVENT_KINDS = ("unlock", "lockout", "parent", "who")
+EVENT_KINDS = ("unlock", "lockout", "parent", "who", "restart")
 # TV health: what the launcher reports as off (FamilyHealth.java), and how the alert and the log name it.
 HEALTH = {"gate": "the PIN gatekeeper", "homekey": "the Home button", "media": "show titles",
           "perm": "the self-repair permission", "home": "the home screen", "pin": "the parent PIN"}
@@ -432,6 +433,8 @@ def settings_events(old, new, by, activity):
         activity.add("sleep", at=None, until=new.get("sleep_at"), by=by)
     if old.get("volume_max") != new.get("volume_max"):
         activity.add("volmax", v=new.get("volume_max"), by=by)
+    if bool(old.get("restart_weekly")) != bool(new.get("restart_weekly")):
+        activity.add("restartweekly", on=bool(new.get("restart_weekly")), by=by)
     if (old.get("volume_steps") or []) != (new.get("volume_steps") or []):
         activity.add("volsteps", steps=new.get("volume_steps") or [], by=by)
 
@@ -795,6 +798,7 @@ def validate(s):
     out["limits"] = _limits(s.get("limits"))
     out["bed_on"] = bool(s.get("bed_on", True))
     out["bed_dim"] = bool(s.get("bed_dim", True))
+    out["restart_weekly"] = bool(s.get("restart_weekly", False))
     off = s.get("bed_off", 0)
     if off is None:
         off = 0
@@ -1463,6 +1467,9 @@ class Handler(BaseHTTPRequestHandler):
                     if isinstance(sent, dict) and "volume_steps" not in sent:
                         # A launcher before 1.3.5 doesn't know the schedule; its push mustn't wipe it.
                         sent = dict(sent, volume_steps=self.store.doc["settings"].get("volume_steps") or [])
+                    if isinstance(sent, dict) and "restart_weekly" not in sent:
+                        # Nor does a launcher before 1.4.0 know the weekly restart.
+                        sent = dict(sent, restart_weekly=bool(self.store.doc["settings"].get("restart_weekly")))
                     rev = self.store.put_settings(sent, "tv", self.activity)
                     self.store.doc["tv"]["rev"] = rev
                     self.store.save()

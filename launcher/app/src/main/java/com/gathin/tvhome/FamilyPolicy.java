@@ -316,6 +316,21 @@ final class FamilyPolicy {
     /** The choices for turning the TV off after bedtime starts, in minutes; 0 for never. */
     static final int[] BED_OFF_CHOICES = {0, 15, 30, 60};
 
+    /** What the weekly restart does on this tick: Sunday 3 to 4 a.m., once that day, only with the screen off. */
+    enum WeeklyRestart { WAIT, SKIP, RESTART }
+
+    static final long WEEKLY_RESTART_MIN_UP_MS = 12 * 3_600_000L;
+
+    /**
+     * WAIT: not now (wrong hour, done today, or someone is watching: tried again until 4). SKIP: mark today done
+     * without restarting, because the TV restarted in the last 12 hours. RESTART: mark today done and restart.
+     */
+    static WeeklyRestart weeklyRestart(ZonedDateTime now, String lastDay, boolean screenOn, long upMs) {
+        if (now.getDayOfWeek() != java.time.DayOfWeek.SUNDAY || now.getHour() != 3) return WeeklyRestart.WAIT;
+        if (now.toLocalDate().toString().equals(lastDay) || screenOn) return WeeklyRestart.WAIT;
+        return upMs < WEEKLY_RESTART_MIN_UP_MS ? WeeklyRestart.SKIP : WeeklyRestart.RESTART;
+    }
+
     /** The next choice after this one, round to never; a value from the page that isn't a choice starts over. */
     static int nextBedOff(int now) {
         for (int i = 0; i < BED_OFF_CHOICES.length; i++) {

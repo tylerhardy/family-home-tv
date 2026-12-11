@@ -33,6 +33,16 @@
     <string name="family_parent_relock_hint">An app opened with the PIN stays open through a standby shorter than this.</string>
     <string name="family_section_this_tv">This TV</string>
     <string name="family_parent_tv_settings">TV settings</string>
+    <string name="family_parent_restart">Restart the TV</string>
+    <string name="family_parent_restart_hint">If a show won\'t start or the sound is gone, a restart clears it. About a minute.</string>
+    <string name="family_parent_restart_weekly_on">Weekly restart: ON, Sunday 3 a.m.  (turn off)</string>
+    <string name="family_parent_restart_weekly_off">Weekly restart: OFF  (turn on)</string>
+    <string name="family_parent_restart_weekly_hint">Only while the TV is in standby; it goes back to standby after.</string>
+    <string name="family_restart_title">Restart the TV?</string>
+    <string name="family_restart_message">The TV turns off and back on, which takes about a minute.</string>
+    <string name="family_restart_button">Restart</string>
+    <string name="family_restart_cancel">Not now</string>
+    <string name="family_restart_no_service">The launcher\'s service isn\'t running: restart from the TV\'s power menu.</string>
     <string name="family_parent_play_store">Play Store</string>
     <string name="family_parent_all_apps">All apps</string>
     <string name="family_parent_theme">Theme: %1$s</string>

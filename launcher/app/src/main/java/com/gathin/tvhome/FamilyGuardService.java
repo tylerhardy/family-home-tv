@@ -97,6 +97,7 @@ public class FamilyGuardService extends AccessibilityService {
             stepVolume();
             holdVolume();
             checkSleep();
+            weeklyRestart();
             windDown();
             handler.postDelayed(this, TICK_MS);
         }
@@ -246,6 +247,9 @@ public class FamilyGuardService extends AccessibilityService {
                     startTclService(inputPanel());
                     done(id, true, null);
                     break;
+                case "restart":    // the TV's own power menu, Restart: clears a wedged audio service (2026-12-11)
+                    restartTv(false, (ok, err) -> done(id, ok, err));
+                    return;
                 case "profile": {  // who is watching, set from the page; "" for nobody (the household's rules)
                     FamilyStore st = new FamilyStore(this);
                     String want = value == null || value.isEmpty() ? null : value;
@@ -406,6 +410,166 @@ public class FamilyGuardService extends AccessibilityService {
                 showWarning(getResources().getQuantityString(R.plurals.family_guard_sleep_warning, m, m), 15_000);
             }
         }
+    }
+
+    // Restart: through the TV's own power menu ------------------------------------------------------------------
+
+    /** The power menu's Restart button on TCL's Google TV (its system UI's own dialog). Labels are the fallback. */
+    private static final String[] RESTART_IDS = {"com.android.systemui:id/ac_restart_layout",
+            "com.android.systemui:id/restart"};
+    /** Only a button in the system's own windows is ever pressed, never one in an app. */
+    private static final Set<String> SYSTEM_UI = new HashSet<>(Arrays.asList("com.android.systemui", "android"));
+    private boolean restarting;
+
+    /** From the Parent area. False when the service isn't running (nothing happened). */
+    static boolean restart(java.util.function.BiConsumer<Boolean, String> done) {
+        FamilyGuardService g = live;
+        if (g == null) return false;
+        g.restartTv(false, done);
+        return true;
+    }
+
+    /**
+     * Restarts the TV the way a parent would by hand: opens its power menu and presses Restart. An app can't reboot
+     * Android itself (REBOOT is a system permission), but the accessibility service may open the power menu and press
+     * one of its buttons. If the button isn't found, the menu stays open for the remote. With the screen off before
+     * (or {@code quiet}), the TV goes back to standby once it is up again.
+     */
+    private void restartTv(boolean quiet, java.util.function.BiConsumer<Boolean, String> done) {
+        if (restarting) {
+            done.accept(false, "A restart is already under way");
+            return;
+        }
+        restarting = true;
+        boolean wasOn = screenOn();
+        if (!wasOn) wake();
+        handler.postDelayed(() -> {
+            if (!performGlobalAction(GLOBAL_ACTION_POWER_DIALOG)) {
+                restarting = false;
+                done.accept(false, "The TV didn't open its power menu");
+                return;
+            }
+            pressRestart(quiet || !wasOn, wasOn, done, 0);
+        }, wasOn ? 0 : 2_000);
+    }
+
+    private void pressRestart(boolean quiet, boolean wasOn, java.util.function.BiConsumer<Boolean, String> done, int tries) {
+        android.view.accessibility.AccessibilityNodeInfo button = restartButton();
+        if (button == null) {
+            if (tries < 12) {
+                handler.postDelayed(() -> pressRestart(quiet, wasOn, done, tries + 1), 500);
+                return;
+            }
+            restarting = false;
+            Log.w(TAG, "restart: no Restart button in the power menu");
+            if (!wasOn) {          // nobody is there to use the remote: close the menu, back to standby
+                performGlobalAction(GLOBAL_ACTION_BACK);
+                turnOff();
+                done.accept(false, "The TV's power menu had no Restart button the launcher knows");
+            } else {
+                done.accept(false, "The power menu is open on the TV: choose Restart with the remote");
+            }
+            return;
+        }
+        Log.i(TAG, "restart: pressing " + button.getViewIdResourceName() + " \"" + button.getText() + "\"");
+        FamilyStore st = new FamilyStore(this);
+        if (quiet) st.setRestartQuietUntil(System.currentTimeMillis() + 15 * 60_000L);
+        if (!button.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)) {
+            restarting = false;
+            st.setRestartQuietUntil(0);
+            done.accept(false, "The TV didn't take the press on Restart: choose it with the remote");
+            return;
+        }
+        done.accept(true, null);
+        // Still running a minute later: the press didn't restart it (a confirmation, say). Let a parent try again.
+        handler.postDelayed(() -> {
+            restarting = false;
+            st.setRestartQuietUntil(0);
+            Log.w(TAG, "restart: still up a minute after pressing Restart");
+        }, 60_000);
+    }
+
+    /** Restart in the system's power menu: by TCL's view id, else by the label the system UI or Android uses. */
+    private android.view.accessibility.AccessibilityNodeInfo restartButton() {
+        List<android.view.accessibility.AccessibilityNodeInfo> roots = new java.util.ArrayList<>();
+        try {
+            for (android.view.accessibility.AccessibilityWindowInfo w : getWindows()) {
+                android.view.accessibility.AccessibilityNodeInfo r = w.getRoot();
+                if (r != null) roots.add(r);
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "restart: windows: " + e);
+        }
+        android.view.accessibility.AccessibilityNodeInfo active = getRootInActiveWindow();
+        if (active != null) roots.add(active);
+        List<String> labels = restartLabels();
+        for (android.view.accessibility.AccessibilityNodeInfo root : roots) {
+            if (!SYSTEM_UI.contains(String.valueOf(root.getPackageName()))) continue;
+            for (String id : RESTART_IDS) {
+                for (android.view.accessibility.AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByViewId(id)) {
+                    android.view.accessibility.AccessibilityNodeInfo c = clickable(n);
+                    if (c != null) return c;
+                }
+            }
+            for (String label : labels) {
+                for (android.view.accessibility.AccessibilityNodeInfo n : root.findAccessibilityNodeInfosByText(label)) {
+                    CharSequence t = n.getText() != null ? n.getText() : n.getContentDescription();
+                    if (t == null || !label.equalsIgnoreCase(t.toString().trim())) continue;
+                    android.view.accessibility.AccessibilityNodeInfo c = clickable(n);
+                    if (c != null) return c;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The node, or the nearest parent that takes a click (a label inside a button). */
+    private static android.view.accessibility.AccessibilityNodeInfo clickable(android.view.accessibility.AccessibilityNodeInfo n) {
+        for (int i = 0; n != null && i < 4; i++, n = n.getParent()) {
+            if (n.isClickable() && n.isEnabled()) return n;
+        }
+        return null;
+    }
+
+    /** "Restart" in the TV's language: the system UI's own string, Android's power-menu string, then English. */
+    private List<String> restartLabels() {
+        List<String> out = new java.util.ArrayList<>();
+        try {
+            android.content.res.Resources r = getPackageManager().getResourcesForApplication("com.android.systemui");
+            int id = r.getIdentifier("restart", "string", "com.android.systemui");
+            if (id != 0) out.add(r.getString(id));
+        } catch (Exception e) {
+            Log.w(TAG, "restart: system UI label: " + e);
+        }
+        android.content.res.Resources sys = android.content.res.Resources.getSystem();
+        int id = sys.getIdentifier("global_action_restart", "string", "android");
+        if (id != 0) out.add(sys.getString(id));
+        out.add("Restart");
+        out.add("Reboot");
+        return out;
+    }
+
+    /** The weekly restart: Sunday between 3 and 4 a.m., once, only while the screen is off and after 12 h up. */
+    private void weeklyRestart() {
+        FamilyStore st = new FamilyStore(this);
+        if (!st.restartWeekly() || restarting) return;
+        ZonedDateTime now = ZonedDateTime.now();
+        FamilyPolicy.WeeklyRestart w = FamilyPolicy.weeklyRestart(now, st.restartLast(), screenOn(),
+                SystemClock.elapsedRealtime());
+        if (w == FamilyPolicy.WeeklyRestart.WAIT) return;
+        st.setRestartLast(now.toLocalDate().toString());
+        if (w == FamilyPolicy.WeeklyRestart.SKIP) {
+            Log.i(TAG, "weekly restart: skipped, the TV restarted in the last 12 h");
+            return;
+        }
+        Log.i(TAG, "weekly restart");
+        FamilyCompanion.event(this, "restart", "weekly", null);
+        restartTv(true, (ok, err) -> {
+            if (!ok) {
+                Log.w(TAG, "weekly restart: " + err);
+                FamilyCompanion.event(this, "restart", "failed: " + err, null);
+            }
+        });
     }
 
     // Companion page: status and snapshots ----------------------------------------------------------------------
@@ -623,6 +787,19 @@ public class FamilyGuardService extends AccessibilityService {
                     inputObserver);
         } catch (RuntimeException e) {
             Log.w(TAG, "can't watch the TV input setting: " + e);
+        }
+        // Back from a restart the launcher asked for while the screen was off (the weekly one, or one from the page
+        // at night): the TV boots with the screen on, so put it back in standby.
+        FamilyStore rs = new FamilyStore(this);
+        long quiet = rs.restartQuietUntil();
+        if (quiet > 0) {
+            rs.setRestartQuietUntil(0);
+            if (System.currentTimeMillis() < quiet) handler.postDelayed(() -> {
+                if (screenOn()) {
+                    Log.i(TAG, "back from a restart with the screen off before it: standby");
+                    turnOff();
+                }
+            }, 20_000);
         }
         wasBedtime = new FamilyStore(this).policy().bedtimeNow(ZonedDateTime.now());
         handler.postDelayed(tick, TICK_MS);

@@ -431,6 +431,21 @@ public class FamilyPolicyTest {
     }
 
     @Test
+    public void weeklyRestartRunsOnceEarlySundayWithTheScreenOff() {
+        ZoneId z = ZoneId.of("Pacific/Honolulu");
+        ZonedDateTime sun3 = ZonedDateTime.of(2026, 12, 13, 3, 5, 0, 0, z);
+        long day = 24 * 3_600_000L;
+        assertEquals(FamilyPolicy.WeeklyRestart.RESTART, FamilyPolicy.weeklyRestart(sun3, "", false, 7 * day));
+        assertEquals(FamilyPolicy.WeeklyRestart.WAIT, FamilyPolicy.weeklyRestart(sun3, "2026-12-13", false, 7 * day));
+        assertEquals(FamilyPolicy.WeeklyRestart.WAIT, FamilyPolicy.weeklyRestart(sun3, "", true, 7 * day));
+        assertEquals(FamilyPolicy.WeeklyRestart.SKIP, FamilyPolicy.weeklyRestart(sun3, "", false, 3_600_000L));
+        assertEquals(FamilyPolicy.WeeklyRestart.WAIT, FamilyPolicy.weeklyRestart(sun3.withHour(4), "", false, 7 * day));
+        assertEquals(FamilyPolicy.WeeklyRestart.WAIT, FamilyPolicy.weeklyRestart(sun3.withHour(2), "", false, 7 * day));
+        assertEquals(FamilyPolicy.WeeklyRestart.WAIT, FamilyPolicy.weeklyRestart(sun3.minusDays(1), "", false, 7 * day));
+        assertEquals(FamilyPolicy.WeeklyRestart.RESTART, FamilyPolicy.weeklyRestart(sun3.withMinute(59), "2026-12-06", false, 7 * day));
+    }
+
+    @Test
     public void bedOffCyclesThroughItsChoices() {
         assertEquals(15, FamilyPolicy.nextBedOff(0));
         assertEquals(30, FamilyPolicy.nextBedOff(15));

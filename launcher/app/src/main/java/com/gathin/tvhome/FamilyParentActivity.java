@@ -212,6 +212,11 @@ public class FamilyParentActivity extends Activity {
         row(off == 0 ? getString(R.string.family_health_row_ok)
                         : getResources().getQuantityString(R.plurals.family_health_row_off, off, off),
                 () -> show(HEALTH), getString(R.string.family_health_row_hint));
+        row(getString(R.string.family_parent_restart), this::confirmRestart, getString(R.string.family_parent_restart_hint));
+        row(getString(store.restartWeekly() ? R.string.family_parent_restart_weekly_on : R.string.family_parent_restart_weekly_off), () -> {
+            store.setRestartWeekly(!store.restartWeekly());
+            render();
+        }, getString(R.string.family_parent_restart_weekly_hint));
         row(getString(R.string.family_parent_tv_settings), () -> open("com.android.tv.settings", new Intent(Settings.ACTION_SETTINGS)), null);
         row(getString(R.string.family_parent_play_store), () -> openApp("com.android.vending"), null);
         row(getString(R.string.family_parent_all_apps), () -> show(APPS), null);
@@ -231,6 +236,20 @@ public class FamilyParentActivity extends Activity {
         row(getString(R.string.family_parent_launcher_settings), () -> startActivity(new Intent(this, LauncherSettingsActivity.class)), null);
         row(getString(R.string.family_parent_close), this::lockAndLeave, getString(R.string.family_parent_close_hint));
         screenNote = getString(R.string.family_parent_screen_note);
+    }
+
+    /** Restart the TV through its power menu, after a yes: a show that won't start is often the TV's audio service. */
+    private void confirmRestart() {
+        new android.app.AlertDialog.Builder(this).setTitle(R.string.family_restart_title)
+                .setMessage(R.string.family_restart_message)
+                .setPositiveButton(R.string.family_restart_button, (x, y) -> {
+                    boolean started = FamilyGuardService.restart((ok, err) -> {
+                        if (!ok) android.widget.Toast.makeText(this, err, android.widget.Toast.LENGTH_LONG).show();
+                    });
+                    if (!started) android.widget.Toast.makeText(this, R.string.family_restart_no_service,
+                            android.widget.Toast.LENGTH_LONG).show();
+                })
+                .setNegativeButton(R.string.family_restart_cancel, null).show();
     }
 
     /** TV health: each protection, on or off, with Fix for the ones the TV can turn back on itself. */

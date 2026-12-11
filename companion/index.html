@@ -357,6 +357,14 @@ button.week-row { width: 100%; min-height: 0; background: none; border: 0; borde
     <div class="sub" id="health-sub"></div>
   </section>
 
+  <section data-tab="tv" aria-labelledby="h-restart">
+    <h2 id="h-restart">Restart</h2>
+    <div class="row"><span>Restart the TV<br><span class="sub">If a show won't start or the sound is gone. About a minute.</span></span>
+      <button id="restart-tv">Restart</button></div>
+    <div class="row"><span>Restart every week<br><span class="sub">Sunday 3 a.m., only while the TV is in standby; it goes back to standby after</span></span>
+      <button class="switch" id="restart_weekly" role="switch" aria-checked="false" aria-label="Restart every week"></button></div>
+  </section>
+
   <section data-tab="tv" aria-labelledby="h-versions">
     <h2 id="h-versions">Versions</h2>
     <div><div class="row"><span>TV</span><strong id="ver-tv">–</strong></div>
@@ -439,7 +447,7 @@ const OWN = new Set(["Home", "PIN screen", "Parent area", "Settings", "Package i
 // Lines a parent acts on or wants to know; the rest (each app opened, titles, screen off) under Everything.
 const HEALTH = { gate: "PIN gatekeeper", homekey: "Home button", media: "Show titles", perm: "Self-repair permission",
   home: "Home screen", pin: "Parent PIN" };
-const IMPORTANT = new Set(["asked", "allow", "deny", "unlock", "parent", "lockout", "lock", "free", "msg", "cmd", "sleep", "volmax", "volsteps", "who", "remote", "pin", "health", "update"]);
+const IMPORTANT = new Set(["asked", "allow", "deny", "unlock", "parent", "lockout", "lock", "free", "msg", "cmd", "sleep", "volmax", "volsteps", "who", "restart", "restartweekly", "remote", "pin", "health", "update"]);
 
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2500); }
 function localDate(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
@@ -617,6 +625,7 @@ function renderBedtime(s) {
     (b.bed_weekend ? "school nights" + weekendText(b.bed_weekend, "Fri and Sat nights") : "every night") + forWhom();
   renderWeekend("we-bed", "we-bed-times", "bed_we_start", "bed_we_end", b.bed_weekend);
   $("bed_dim").setAttribute("aria-checked", s.bed_dim !== false);
+  $("restart_weekly").setAttribute("aria-checked", s.restart_weekly === true);
   if (document.activeElement !== $("bed_off")) $("bed_off").value = String(s.bed_off || 0);
   setTime("bed_start", b.bed_start); setTime("bed_end", b.bed_end);
   const today = localDate(new Date()), skipping = s.bed_skip && s.bed_skip >= today;
@@ -880,13 +889,15 @@ function logText(e) {
     case "remote": return (e.text === "paired" ? "Remote paired" : "Power pressed on the remote") + who;
     case "snap": return e.ok ? "Snapshot taken" : "Snapshot failed";
     case "cmd": return ({ off: "Turned off", on: "Turned on", home: "Sent Home", mute: "Muted", unmute: "Unmuted",
-      volume: "Volume set to " + e.value, input: "Switched to " + e.value,
+      volume: "Volume set to " + e.value, input: "Switched to " + e.value, restart: "Restarted",
       profile: "Watching set to " + (e.value ? ((doc && kids(doc.settings).find(k => k.id === e.value)) || {name: "a child"}).name : "Everyone") }[e.action] || e.action) + " from the phone" + who;
     case "sleep": return (e.until ? "Sleep timer: off at " + clock(e.until) : "Sleep timer cancelled") + who;
     case "pin": return "New parent PIN set from the phone" + who;
     case "health": return e.off ? "TV health: off now: " + e.off.map(x => HEALTH[x] || x).join(", ")
       : "TV health: back on: " + (e.on || []).map(x => HEALTH[x] || x).join(", ");
     case "update": return e.done ? "TV updated to " + e.done : "TV update to " + e.asked + " asked" + who;
+    case "restart": return e.label === "weekly" ? "Weekly restart" : "Weekly restart didn't run" + (e.label ? ": " + e.label.replace(/^failed: /, "") : "");
+    case "restartweekly": return (e.on ? "Weekly restart on" : "Weekly restart off") + who;
     case "volsteps": return (e.steps && e.steps.length ? "Volume by time of day: " + e.steps.map(x => "from " + hmLabel(x.from) + " " + x.max + (x.set ? " (set)" : "")).join(", ") : "Volume by time of day removed") + who;
     case "volmax": return (e.v ? "Volume limit " + e.v : "Volume limit removed") + who;
     default: return e.k;
@@ -1202,6 +1213,8 @@ $("skip").onclick = () => {
 $("bed_on").onclick = () => change(s => s.bed_on = !s.bed_on, doc.settings.bed_on ? "Bedtime off" : "Bedtime on");
 $("bed_off").onchange = () => { const m = Number($("bed_off").value);
   change(s => s.bed_off = m, m ? "TV off " + (m === 60 ? "1 h" : m + " min") + " after bedtime starts" : "TV stays on at bedtime"); };
+$("restart_weekly").onclick = () => change(s => s.restart_weekly = s.restart_weekly !== true, doc.settings.restart_weekly === true ? "Weekly restart off" : "Weekly restart on, Sunday 3 a.m.");
+$("restart-tv").onclick = () => { if (confirm("Restart the TV? It turns off and back on, which takes about a minute.")) command("restart"); };
 $("bed_dim").onclick = () => change(s => s.bed_dim = s.bed_dim === false, doc.settings.bed_dim === false ? "Wind-down on" : "Wind-down off");
 $("bed-skip").onclick = () => {
   const today = localDate(new Date()), s = doc.settings;

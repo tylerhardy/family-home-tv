@@ -41,7 +41,8 @@ Day-to-day use, for parents: [GUIDE.md](GUIDE.md).
   matching list in `examples/` or none.
 - Two accessibility services of its own: the **gatekeeper** (`FamilyGuardService`), which sees which app is in
   front and covers a locked one with the PIN pad, and upstream's Home key helper. They read the app and window
-  names in front, never what is on screen, except for a screenshot a parent asks for from the companion app.
+  names in front, never what is on screen, except for a screenshot a parent asks for from the companion app, and
+  the buttons of the TV's own power menu when a parent asks for a restart (it presses Restart there).
 - `WRITE_SECURE_SETTINGS`, granted over ADB, so the launcher can turn its own services back on.
 - With the companion app: the `INTERNET` permission, for HTTPS to the household's own server and nowhere else. This
   is the one place it parts from upstream's offline launcher, so it is a separate project rather than part of

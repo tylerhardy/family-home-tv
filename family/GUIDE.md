@@ -73,7 +73,7 @@ The companion app does what the Parent tile does, from your phone, plus a few th
 | Remote | A full remote, an input switch without the PIN, and a sleep timer that warns at 5 and 1 minutes |
 | Rules | Free time, app locks, bedtime, daily limits (with today's minutes), input tiles, and the volume limit, which can change by time of day (say 50 from 6 AM and 60 from 5 PM; a lower limit turns the volume down, a higher one only lets it go higher unless its switch turns the volume to it at that time) |
 | Activity | Screen time today by app, the last 7 days, and a log of what happened |
-| TV | The theme, Relock after standby, and when the TV last checked in |
+| TV | TV health, Restart (now, or every week), the theme, Relock after standby, and when the TV last checked in |
 
 On a phone, **Add to Home Screen** makes it an app icon.
 
@@ -99,6 +99,12 @@ or run `family/tools/setup.sh`, which does it.
 - **The PIN isn't asked any more.** A firmware update can turn the launcher's services off. Opening Home turns them
   back on, and so does Fix in TV health; if neither does, run `family/tools/check.sh --fix` from a computer (it
   needs ADB).
+- **A show won't start, or plays with no sound** (Netflix stuck at 91 %, say). The TV's own audio service has wedged,
+  which some TCL sets do after days without a restart; standby doesn't clear it. Restart the TV: Parent area, This
+  TV, **Restart the TV**, or Restart in the companion app's TV tab. The launcher opens the TV's power menu and
+  presses Restart for you; if it can't find the button, the menu stays open for the remote. **Weekly restart**
+  (in both places, off at first) does it every Sunday at 3 AM while the TV is in standby, and puts it back in standby
+  afterwards.
 - **The companion app says the TV was last seen a while ago.** The TV is off, in deep standby, or off the network. The TV
   itself keeps working without the companion app.
 - **Forgot the PIN.** In the companion app, TV tab, Parent PIN: type a new one twice and press Set the PIN. The TV

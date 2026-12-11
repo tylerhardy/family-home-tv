@@ -103,6 +103,13 @@ Android, show Android's prompt on the TV. The log records each request and each 
 An unpaired launcher looks at this project's GitHub releases instead, only when a parent presses Check for updates.
 Remove `update/` to withdraw an offer.
 
+## Restart
+
+The `restart` command (`/api/command`) restarts the TV: the launcher opens the TV's power menu and presses Restart, as
+a parent would. `restart_weekly` in the settings does the same every Sunday between 3 and 4 AM, the TV's time, while
+the screen is off and the TV has been up 12 hours or more; it goes back to standby afterwards. A restart the TV runs
+itself logs a `restart` event. Both need launcher 1.4.0 or later; an older one answers "Unknown command".
+
 ## Files
 
 - `server.py`: the server. Its docstring describes every route.

@@ -405,6 +405,7 @@ final class FamilyCompanion {
         s.put("bed_on", store.bedOn());
         s.put("bed_dim", store.bedDim());
         s.put("bed_off", store.bedOff());
+        s.put("restart_weekly", store.restartWeekly());
         LocalDate bedSkip = store.bedSkip();
         s.put("bed_skip", bedSkip == null ? JSONObject.NULL : bedSkip.toString());
         s.put("window_weekend", hours(store.windowWeekendStart(), store.windowWeekendEnd()));
@@ -595,6 +596,7 @@ final class FamilyCompanion {
             if (s.has("bed_on") && s.getBoolean("bed_on") != store.bedOn()) store.setBedOn(s.getBoolean("bed_on"));
             if (s.has("bed_dim") && s.getBoolean("bed_dim") != store.bedDim()) store.setBedDim(s.getBoolean("bed_dim"));
             if (s.has("bed_off") && s.optInt("bed_off", 0) != store.bedOff()) store.setBedOff(s.optInt("bed_off", 0));
+            if (s.has("restart_weekly") && s.getBoolean("restart_weekly") != store.restartWeekly()) store.setRestartWeekly(s.getBoolean("restart_weekly"));
             if (s.has("bed_skip")) {
                 LocalDate bk = s.isNull("bed_skip") ? null : LocalDate.parse(s.getString("bed_skip"));
                 if (bk == null ? store.bedSkip() != null : !bk.equals(store.bedSkip())) store.setBedSkip(bk);

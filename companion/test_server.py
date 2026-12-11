@@ -753,3 +753,26 @@ class Updates(Base):
             self.assertEqual(self.req("GET", "/tv/update", headers=tv).status, 204, bad)
             self.assertEqual(self.req("GET", "/tv/update.apk", headers=tv).status, 404)
 
+
+
+class Restart(Base):
+    trust = True
+
+    def test_restart_command_weekly_switch_and_events(self):
+        tv = {"Authorization": "Bearer tv-secret", "Content-Type": "application/json"}
+        js = {"Content-Type": "application/json", "Remote-User": "parent"}
+        self.assertEqual(self.req("PUT", "/api/command", '{"action":"restart"}', js).status, 200)
+        doc = json.loads(self.req("GET", "/api/state").data)
+        self.assertIs(doc["settings"]["restart_weekly"], False)
+        st = dict(doc["settings"], restart_weekly=True)
+        self.assertEqual(self.req("PUT", "/api/settings", json.dumps({"rev": doc["rev"], "settings": st}), js).status, 200)
+        doc = json.loads(self.req("GET", "/api/state").data)
+        self.assertIs(doc["settings"]["restart_weekly"], True)
+        # A launcher before 1.4.0 pushes its settings without the switch: it stays on.
+        old = {k: v for k, v in doc["settings"].items() if k != "restart_weekly"}
+        self.assertEqual(self.req("PUT", "/tv/settings", json.dumps({"settings": old}), tv).status, 200)
+        self.assertIs(json.loads(self.req("GET", "/api/state").data)["settings"]["restart_weekly"], True)
+        self.assertEqual(self.req("PUT", "/tv/event", '{"kind":"restart","label":"weekly"}', tv).status, 200)
+        log = json.loads(self.req("GET", "/api/activity").data)["events"]
+        self.assertEqual([e.get("on") for e in log if e["k"] == "restartweekly"], [True])
+        self.assertEqual([e.get("label") for e in log if e["k"] == "restart"], ["weekly"])

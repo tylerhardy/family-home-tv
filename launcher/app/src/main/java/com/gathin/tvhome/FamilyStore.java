@@ -30,6 +30,7 @@ final class FamilyStore {
             USAGE_DAY = "usage_day", BED_START = "bed_start", BED_END = "bed_end", BED_ON = "bed_on", BED_SKIP = "bed_skip",
             WINDOW_WE_START = "window_we_start", WINDOW_WE_END = "window_we_end", BED_WE_START = "bed_we_start", BED_WE_END = "bed_we_end",
             EXTRA = "limit_extra", EXTRA_DAY = "limit_extra_day", BED_DIM = "bed_dim", BED_OFF = "bed_off",
+            RESTART_WEEKLY = "restart_weekly", RESTART_QUIET = "restart_quiet_until", RESTART_LAST = "restart_last",
             PROFILES = "profiles", PROFILE_NOW = "profile_now";
     /** The settings each child's profile holds its own copy of, stored as "key@id". Everything else is shared. */
     static final String[] PROFILE_RULES = {LIMITS, EXTRA, EXTRA_DAY, BED_START, BED_END, BED_WE_START, BED_WE_END,
@@ -419,6 +420,21 @@ final class FamilyStore {
         prefs.edit().putInt(BED_OFF, Math.max(0, Math.min(minutes, 240))).apply();
         FamilyCompanion.localChange(ctx);
     }
+
+    /** A restart once a week, early on Sunday while the screen is off: the TV's audio service wedges after days up. */
+    boolean restartWeekly() { return prefs.getBoolean(RESTART_WEEKLY, false); }
+
+    void setRestartWeekly(boolean on) { prefs.edit().putBoolean(RESTART_WEEKLY, on).apply(); FamilyCompanion.localChange(ctx); }
+
+    /** Until this wall-clock time, a TV that comes back from a restart goes straight to standby (a scheduled one). */
+    long restartQuietUntil() { return prefs.getLong(RESTART_QUIET, 0); }
+
+    void setRestartQuietUntil(long at) { prefs.edit().putLong(RESTART_QUIET, at).commit(); }
+
+    /** The date of the last scheduled restart, so one Sunday restarts once. */
+    String restartLast() { return prefs.getString(RESTART_LAST, ""); }
+
+    void setRestartLast(String day) { prefs.edit().putString(RESTART_LAST, day).commit(); }
 
     void setBedOn(boolean on) { prefs.edit().putBoolean(BED_ON, on).apply(); FamilyCompanion.localChange(ctx); }
 
