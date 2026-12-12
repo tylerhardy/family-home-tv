@@ -455,13 +455,18 @@ function localDate(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).
 // Tabs ---------------------------------------------------------------------------------------------------------
 let tab = "now";
 try { tab = localStorage.getItem("tab") || "now"; } catch (_) {}
+// Each tab keeps its own scroll position; a tab not seen yet opens at the top (they shared the page's, 2026-12-12).
+const tabScroll = {};
 function showTab(t) {
+  const from = tab;
+  tabScroll[from] = window.scrollY;
   tab = ["now", "remote", "rules", "activity", "tv"].includes(t) ? t : "now";
   try { localStorage.setItem("tab", tab); } catch (_) {}
   for (const b of document.querySelectorAll("nav button")) b.setAttribute("aria-selected", b.dataset.tab === tab);
   for (const s of document.querySelectorAll("section[data-tab]")) s.classList.toggle("off-tab", s.dataset.tab !== tab);
   applyTabVisibility();
   if (tab === "activity") loadActivity();
+  if (tab !== from) window.scrollTo({ top: tabScroll[tab] || 0, behavior: "instant" });
 }
 // A card is shown when it is on the current tab and its own logic hasn't hidden it (the PIN request, the snapshot).
 function applyTabVisibility() {

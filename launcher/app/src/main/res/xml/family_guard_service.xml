@@ -3,7 +3,9 @@
      for the active window's package name once at start (FamilyGuardService.learnFront); app content is never read.
      canTakeScreenshot: only when a parent presses Snapshot on the companion page (FamilyGuardService.snapshot).
      flagRetrieveInteractiveWindows and flagReportViewIds: only to find Restart in the TV's own power menu when a parent
-     asks for a restart, or the weekly one runs (FamilyGuardService.restartButton); only system UI windows are read. -->
+     asks for a restart, or the weekly one runs (FamilyGuardService.restartButton); only system UI windows are read.
+     They also tell whether one of TCL's Settings panels is still on screen over Home, by each window's package name
+     only (FamilyGuardService.settingsOnScreen). -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"

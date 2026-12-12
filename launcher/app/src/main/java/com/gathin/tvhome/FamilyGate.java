@@ -65,8 +65,39 @@ final class FamilyGate {
 
     /** Home is in front: every unlock ends, and so does the parent session. */
     static void backHome() {
+        backHome(false);
+    }
+
+    /**
+     * Home is in front. keepSettings: except the Settings unlock, because Home only surfaced under one of TCL's
+     * Settings panels (FamilyGuardService.settingsOnScreen): TCL's Settings draws its menus as panels over whatever
+     * is behind and closes its own screen, so Home comes back mid-visit. Ending that unlock put the PIN screen back
+     * after a right PIN, then under the Sound panel (2026-12-12). The gatekeeper ends it once no Settings window is
+     * left (FamilyGuardService.endSettingsVisit).
+     */
+    static synchronized void backHome(boolean keepSettings) {
+        Long at = unlocked.get(FamilyGuardService.TV_SETTINGS);
+        // An Allow for a while from the page lasts its time, Home or not: "1 hour" read as a visit, which a
+        // panel over Home or a trip Home ended at once (2026-12-12). Bedtime and a long standby still end it.
+        Map<String, Long> timed = new HashMap<>();
+        long now = System.currentTimeMillis();
+        for (Map.Entry<String, Long> e : until.entrySet()) {
+            if (e.getValue() > now && unlocked.containsKey(e.getKey())) timed.put(e.getKey(), e.getValue());
+        }
+        Map<String, Long> grantedAt = new HashMap<>(unlocked);
         revokeAll();
+        for (Map.Entry<String, Long> e : timed.entrySet()) {
+            unlocked.put(e.getKey(), grantedAt.get(e.getKey()));
+            until.put(e.getKey(), e.getValue());
+        }
+        if (keepSettings && at != null) unlocked.put(FamilyGuardService.TV_SETTINGS, at);
         FamilyParentActivity.closeSession();
+    }
+
+    /** An Allow from the page for a while that hasn't ended. */
+    static synchronized boolean timed(String pkg) {
+        Long end = until.get(pkg);
+        return end != null && end > System.currentTimeMillis() && unlocked.containsKey(pkg);
     }
 
     /** Android's installer while it shows this launcher's own update, and until when: Home ending every unlock

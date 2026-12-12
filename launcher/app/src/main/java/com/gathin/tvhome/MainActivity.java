@@ -1118,7 +1118,9 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         super.onResume();
         resumed = true;
         inFront = true;
-        FamilyGate.backHome();   // family: back on Home, every PIN unlock and the parent session end
+        // family: back on Home, every PIN unlock and the parent session end; not Settings' while one of its
+        // panels is still on screen over Home
+        FamilyGate.backHome(FamilyGuardService.settingsOnScreen());
         if (adapter != null) adapter.notifyDataSetChanged();   // family: lock badges follow the free window
         FamilyCompanion.addListener(companion);   // family: and a change from the phone while Home is in front
         FamilyCompanion.sync(this);
@@ -3366,6 +3368,14 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     private void open(Intent i) {
         i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        // family: Settings asks for the PIN before it opens. Started first and covered, TCL's Settings closed itself
+        // when the PIN reopened it, and the TV fell back to Home after a right PIN (2026-12-12).
+        String pkg = FamilyGate.pkgOf(i);
+        if (pkg == null) {
+            android.content.pm.ResolveInfo r = getPackageManager().resolveActivity(i, 0);
+            if (r != null && r.activityInfo != null) pkg = r.activityInfo.packageName;
+        }
+        if (FamilyGuardService.TV_SETTINGS.equals(pkg) && FamilyGate.launch(this, pkg, i)) return;
         try {
             startActivity(i);
         } catch (ActivityNotFoundException | SecurityException e) {

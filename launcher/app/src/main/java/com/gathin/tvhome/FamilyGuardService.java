@@ -89,6 +89,7 @@ public class FamilyGuardService extends AccessibilityService {
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
+            endSettingsVisit();
             check("tick");
             // The open request (FamilyCompanion.startWaiting) brings the page's changes at once; this is the net
             // under it, once a minute, and the status report's heartbeat.
@@ -487,6 +488,54 @@ public class FamilyGuardService extends AccessibilityService {
             st.setRestartQuietUntil(0);
             Log.w(TAG, "restart: still up a minute after pressing Restart");
         }, 60_000);
+    }
+
+    /** How long after the PIN a Settings unlock stands without a Settings window: its first panel can take a moment. */
+    private static final long SETTINGS_PANEL_MS = 5_000;
+
+    /**
+     * Whether Settings (or a TCL screen it opens) has a window on screen. TCL's Settings menus are panels drawn over
+     * whatever is behind, so Home can be in front while one shows. Reads each window's package name only, on the
+     * main display: TCL keeps a hidden Settings window on a second one (2026-12-11), which would never let it end. Also true
+     * just after the PIN opened Settings, before its first panel is up (Home surfaced 0.1 s after it, 2026-12-12).
+     */
+    static boolean settingsOnScreen() {
+        FamilyGuardService s = live;
+        if (FamilyGate.grantedWithin(TV_SETTINGS, SETTINGS_PANEL_MS)) return true;
+        return s != null && s.settingsWindow();
+    }
+
+    private boolean settingsWindow() {
+        try {
+            for (android.view.accessibility.AccessibilityWindowInfo w : getWindows()) {
+                android.view.accessibility.AccessibilityNodeInfo r = w.getRoot();
+                if (r == null || r.getPackageName() == null) continue;
+                String p = r.getPackageName().toString();
+                if (TV_SETTINGS.equals(p) || SETTINGS_PARTS.contains(p)) return true;
+            }
+        } catch (RuntimeException e) {
+            Log.w(TAG, "settings windows: " + e);
+        }
+        return false;
+    }
+
+    /**
+     * Each tick: once no Settings window is left, the visit is over. Its PIN unlock ends (an Allow for a while lasts
+     * its time), and Settings stops counting as in front: Home can come back without a window event, and the tick
+     * then covered Home with the Settings PIN (2026-12-12 09:07).
+     */
+    private void endSettingsVisit() {
+        if (!screenOn() || settingsOnScreen()) return;
+        if (TV_SETTINGS.equals(frontPkg)) {
+            Log.i(TAG, "settings closed: no longer in front");
+            frontPkg = null;
+            frontClass = null;
+            if (TV_SETTINGS.equals(visitPkg)) visitPkg = null;
+        }
+        if (FamilyGate.isUnlocked(this, TV_SETTINGS) && !FamilyGate.timed(TV_SETTINGS)) {
+            Log.i(TAG, "settings closed: its unlock ends");
+            FamilyGate.revoke(TV_SETTINGS);
+        }
     }
 
     /** Restart in the system's power menu: by TCL's view id, else by the label the system UI or Android uses. */

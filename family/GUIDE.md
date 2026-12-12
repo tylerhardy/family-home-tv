@@ -33,7 +33,8 @@ here is in the **Parent** tile on the TV, behind the PIN, and in the companion a
   more for today only, which opens the app again if it was covered.
 - **Ask a parent**: on the PIN screen, a child can press it instead of guessing, and picks why: homework done, chores
   done, to watch with a grown-up, or just asking. The request and the reason appear in the companion app, and you
-  allow it from your phone. With alerts set up (ntfy or Discord, see `companion/README.md`), your
+  allow it from your phone. An Allow for some minutes lasts that long, even through a trip back to Home; bedtime
+  still ends it. With alerts set up (ntfy or Discord, see `companion/README.md`), your
   phone buzzes too, and again if someone types the wrong PIN too often. On Sunday evenings the same channel gets
   a summary of the week: screen time, the top apps and the busiest day. Screen time is time in apps and inputs;
   Home, the PIN screen, settings and the idle clock aren't counted.
