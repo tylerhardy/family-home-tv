@@ -13,8 +13,9 @@ import java.util.Map;
  *
  * An unlock is for one package and one visit: it is granted when the PIN is entered and taken away when that
  * package leaves the foreground for Home or another app (the gatekeeper and Home's onResume end it). A standby
- * keeps it for up to the relock time. Unlocks live in memory only, so a reboot or a crash of this process locks
- * everything again, which is the safe direction.
+ * keeps it for up to the relock time. Unlocks live in memory, so a reboot locks everything again, which is the safe
+ * direction. A parent's Allow for a while is also saved with the boot it was given in (restoreTimed), so a launcher
+ * update or a restart of this process doesn't end it early, but a reboot still does.
  */
 final class FamilyGate {
     private static final Map<String, Long> unlocked = new HashMap<>();
@@ -37,14 +38,18 @@ final class FamilyGate {
     }
 
     static synchronized void grant(String pkg) {
+        // A PIN or a handoff on top of an Allow for a while keeps its time: a handoff back to the allowed app
+        // turned "1 hour" into one visit (found on the emulator, 2026-12-15).
+        boolean timed = timedNow(pkg);
         unlocked.put(pkg, System.currentTimeMillis());
-        until.remove(pkg);
+        if (!timed) until.remove(pkg);
     }
 
     /** An unlock that also ends after ms (the gatekeeper's next tick covers the app again). */
     static synchronized void grantFor(String pkg, long ms) {
         unlocked.put(pkg, System.currentTimeMillis());
         until.put(pkg, System.currentTimeMillis() + ms);
+        saveTimed();
     }
 
     /** An unlock granted by the PIN (or a handoff) less than ms ago. */
@@ -55,12 +60,98 @@ final class FamilyGate {
 
     static synchronized void revoke(String pkg) {
         unlocked.remove(pkg);
-        until.remove(pkg);
+        if (until.remove(pkg) != null) saveTimed();
     }
 
     static synchronized void revokeAll() {
         unlocked.clear();
         until.clear();
+        lastEnded = null;
+        saveTimed();
+    }
+
+    /** How long another app may be in front before the visit it interrupted is really over. */
+    static final long BLIP_MS = 2_000;
+    /** The visit another app just interrupted, and its unlock, kept BLIP_MS in case that app was only a blip. */
+    private static String lastEnded;
+    private static long lastEndedAt, lastEndedGrant;
+
+    /**
+     * Another app (or Google's home) came to the front of pkg's visit. A parent's Allow for a while lasts its time
+     * whatever comes to the front: "1 hour" ended when a second app flashed up for half a second (one streaming
+     * app over another, then two PIN screens, 2026-12-15). Any other unlock ends, but resumeVisit gives it back if
+     * pkg returns within BLIP_MS.
+     */
+    static synchronized void endVisit(String pkg) {
+        if (pkg == null || timedNow(pkg)) return;
+        Long at = unlocked.remove(pkg);
+        until.remove(pkg);
+        // The blip's own visit ends too when the first app comes back; with no unlock it leaves the first one's.
+        if (at == null) return;
+        lastEnded = pkg;
+        lastEndedGrant = at;
+        lastEndedAt = android.os.SystemClock.uptimeMillis();
+    }
+
+    /** pkg is in front again: its unlock is back if another app only flashed up in between. */
+    static synchronized boolean resumeVisit(String pkg) {
+        if (pkg == null || !pkg.equals(lastEnded)) return false;
+        boolean blip = android.os.SystemClock.uptimeMillis() - lastEndedAt < BLIP_MS;
+        lastEnded = null;
+        if (blip) unlocked.put(pkg, lastEndedGrant);
+        return blip;
+    }
+
+    private static boolean timedNow(String pkg) {
+        Long end = until.get(pkg);
+        return end != null && end > System.currentTimeMillis() && unlocked.containsKey(pkg);
+    }
+
+    private static android.content.SharedPreferences saved;
+    private static final String TIMED = "timed", BOOT = "boot";
+
+    /** The boot this is: an Allow saved in another boot is gone, as a reboot ends every unlock. */
+    private static int bootCount(Context ctx) {
+        return android.provider.Settings.Global.getInt(ctx.getContentResolver(),
+                android.provider.Settings.Global.BOOT_COUNT, -1);
+    }
+
+    /** At the gatekeeper's start: the Allows for a while given in this boot that haven't ended. */
+    static synchronized void restoreTimed(Context ctx) {
+        saved = ctx.getApplicationContext().getSharedPreferences("family_gate", Context.MODE_PRIVATE);
+        int boot = bootCount(ctx);
+        if (boot < 0 || saved.getInt(BOOT, -2) != boot) {
+            saved.edit().putInt(BOOT, boot).remove(TIMED).apply();
+            return;
+        }
+        long now = System.currentTimeMillis();
+        try {
+            org.json.JSONObject j = new org.json.JSONObject(saved.getString(TIMED, "{}"));
+            for (java.util.Iterator<String> it = j.keys(); it.hasNext(); ) {
+                String pkg = it.next();
+                long end = j.getLong(pkg);
+                if (end > now) {
+                    unlocked.put(pkg, now);
+                    until.put(pkg, end);
+                }
+            }
+        } catch (org.json.JSONException e) {
+            saved.edit().remove(TIMED).apply();
+        }
+    }
+
+    private static void saveTimed() {
+        if (saved == null) return;
+        org.json.JSONObject j = new org.json.JSONObject();
+        long now = System.currentTimeMillis();
+        try {
+            for (Map.Entry<String, Long> e : until.entrySet()) {
+                if (e.getValue() > now && unlocked.containsKey(e.getKey())) j.put(e.getKey(), (long) e.getValue());
+            }
+        } catch (org.json.JSONException ignored) {
+            // a package name and a number always fit
+        }
+        saved.edit().putString(TIMED, j.toString()).apply();
     }
 
     /** Home is in front: every unlock ends, and so does the parent session. */
@@ -90,6 +181,7 @@ final class FamilyGate {
             unlocked.put(e.getKey(), grantedAt.get(e.getKey()));
             until.put(e.getKey(), e.getValue());
         }
+        saveTimed();
         if (keepSettings && at != null) unlocked.put(FamilyGuardService.TV_SETTINGS, at);
         FamilyParentActivity.closeSession();
     }

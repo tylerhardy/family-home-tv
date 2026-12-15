@@ -32,6 +32,12 @@ final class FamilyBackgrounds {
         return new File(ctx.getFilesDir(), DIR);
     }
 
+    /** How many of the household's pictures are on the TV. */
+    static int count(Context ctx) {
+        String[] f = dir(ctx).list();
+        return f == null ? 0 : f.length;
+    }
+
     /** The pictures Home shows now: the household's, in the page's order, while chosen and on hand; else none. */
     static List<File> shown(Context ctx) {
         FamilyStore store = new FamilyStore(ctx);

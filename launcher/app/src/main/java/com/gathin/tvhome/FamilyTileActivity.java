@@ -36,6 +36,9 @@ public class FamilyTileActivity extends Activity {
             startActivity(FamilyParentActivity.sessionOpen()
                     ? new Intent(this, FamilyParentActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     : FamilyPinActivity.forParent(this));
+        } else if ("backgrounds".equals(key)) {
+            startActivity(new Intent(this, FamilyParentActivity.class).putExtra(FamilyParentActivity.EXTRA_BACKGROUNDS, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } else if ("who".equals(key)) {
             FamilyWhoActivity.show(this);
         } else if (key != null) {

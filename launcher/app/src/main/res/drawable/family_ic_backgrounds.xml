@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- family: Backgrounds tile icon, a framed picture with a hill and a sun. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+    <path android:fillColor="#FFFFFFFF" android:pathData="M6,8h36v32H6zM10,12v20l10,-10 8,8 4,-4 6,6V12z" />
+    <path android:fillColor="#FFFFFFFF" android:pathData="M32,18m-4,0a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+</vector>

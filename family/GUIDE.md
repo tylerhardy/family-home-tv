@@ -21,6 +21,8 @@ here is in the **Parent** tile on the TV, behind the PIN, and in the companion a
 - **Free time** starts and ends by itself. The TV warns on screen before it ends.
 - **Free time now** grants free time on the spot, for 30 minutes to 2 hours: after chores, on a sick day.
 - **Skip the next free time** cancels one day's, without changing the hours.
+- **Backgrounds** (a tile on Home, no PIN, and in the Parent area): Home shows the theme's wallpapers or your own
+  pictures, and how often yours change. Add or delete your pictures in the companion app's TV tab.
 - **Lock TV now** puts everything behind the PIN, Always open apps and the inputs too, until you unlock it.
 - **Bedtime** does the same every night, from the hours you set until morning, with warnings before it starts. Any
   PIN unlock from before bedtime ends when it starts. **Skip the next bedtime** lets one night run late, and
@@ -33,8 +35,9 @@ here is in the **Parent** tile on the TV, behind the PIN, and in the companion a
   more for today only, which opens the app again if it was covered.
 - **Ask a parent**: on the PIN screen, a child can press it instead of guessing, and picks why: homework done, chores
   done, to watch with a grown-up, or just asking. The request and the reason appear in the companion app, and you
-  allow it from your phone. An Allow for some minutes lasts that long, even through a trip back to Home; bedtime
-  still ends it. With alerts set up (ntfy or Discord, see `companion/README.md`), your
+  allow it from your phone. An Allow for some minutes lasts that long, through a trip back to Home, another app, or
+  an update of the launcher; bedtime, a lock or restarting the TV still end it. An app that flashes up for a moment
+  doesn't end a visit. With alerts set up (ntfy or Discord, see `companion/README.md`), your
   phone buzzes too, and again if someone types the wrong PIN too often. On Sunday evenings the same channel gets
   a summary of the week: screen time, the top apps and the busiest day. Screen time is time in apps and inputs;
   Home, the PIN screen, settings and the idle clock aren't counted.

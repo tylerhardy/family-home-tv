@@ -47,6 +47,13 @@
     <string name="family_parent_play_store">Play Store</string>
     <string name="family_parent_all_apps">All apps</string>
     <string name="family_parent_theme">Theme: %1$s</string>
+    <string name="family_parent_backgrounds">Backgrounds</string>
+    <string name="family_tile_backgrounds">Backgrounds</string>
+    <string name="family_bg_theme">Home shows: the theme\'s  (switch to our %1$d pictures)</string>
+    <string name="family_bg_mine">Home shows: our %1$d pictures  (switch to the theme\'s)</string>
+    <string name="family_bg_none">No pictures of your own yet: add them on the phone page, TV tab, Backgrounds.</string>
+    <string name="family_bg_hint">Both sets stay; this only picks which one Home shows. Add or delete pictures on the phone page.</string>
+    <string name="family_bg_every">Next picture every: %1$s  (left/right)</string>
     <string name="family_parent_theme_none">none</string>
     <string name="family_parent_theme_hint">The wallpaper, colours and clock. The tiles and the rules stay as they are.</string>
     <string name="family_parent_change_pin">Change PIN</string>

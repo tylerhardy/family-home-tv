@@ -38,7 +38,11 @@ public class FamilyParentActivity extends Activity {
     private static final long SESSION_MS = 10 * 60_000L;
     private static long sessionFrom = -1;
 
-    private static final int MAIN = 0, APPS = 1, APP_LOCKS = 2, WINDOW = 3, INPUTS = 4, THEMES = 5, FREE_NOW = 6, BEDTIME = 7, LIMITS = 8, CHILDREN = 9, HEALTH = 10;
+    private static final int MAIN = 0, APPS = 1, APP_LOCKS = 2, WINDOW = 3, INPUTS = 4, THEMES = 5, FREE_NOW = 6, BEDTIME = 7, LIMITS = 8, CHILDREN = 9, HEALTH = 10, BACKGROUNDS = 11;
+    /** Opened from the Backgrounds tile: only Backgrounds and Theme, without the PIN; Back leaves. */
+    static final String EXTRA_BACKGROUNDS = "backgrounds_only";
+    private boolean bgOnly;
+    private static final int[] BG_MINUTES = {1, 5, 15, 60, 240, 1440};
     private static final int[] LIMIT_CHOICES = {0, 15, 30, 45, 60, 90, 120, 180};
     private static final int[] ACCESS_TEXT = {R.string.family_access_pin, R.string.family_access_free, R.string.family_access_always};
     private static final int[] RELOCK_CHOICES = {5, 15, 30, 60, 120, 240};
@@ -66,6 +70,8 @@ public class FamilyParentActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         store = FamilyStore.of(this, null);
+        bgOnly = getIntent().getBooleanExtra(EXTRA_BACKGROUNDS, false);
+        if (bgOnly) screen = BACKGROUNDS;
         float d = getResources().getDisplayMetrics().density;
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -102,6 +108,12 @@ public class FamilyParentActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (bgOnly) {
+            // What Home looks like is no rule: no PIN, and nothing past these two screens.
+            if (screen != THEMES) screen = BACKGROUNDS;
+            render();
+            return;
+        }
         if (!sessionOpen()) {
             startActivity(FamilyPinActivity.forParent(this));
             finish();
@@ -118,6 +130,14 @@ public class FamilyParentActivity extends Activity {
     @Override
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
+        if (bgOnly) {
+            if (screen == THEMES) {
+                show(BACKGROUNDS);
+            } else {
+                finish();
+            }
+            return;
+        }
         if (screen != MAIN) {
             screen = screen == APP_LOCKS ? locksFrom : MAIN;
             render();
@@ -163,7 +183,8 @@ public class FamilyParentActivity extends Activity {
             case LIMITS: renderLimits(); break;
             case CHILDREN: renderChildren(); break;
             case HEALTH: renderHealth(); break;
-            default: renderMain();
+            case BACKGROUNDS: renderBackgrounds(); break;
+            default: if (bgOnly) { finish(); return; } renderMain();
         }
         renderedScreen = screen;
         pane.setText(screenNote);
@@ -224,9 +245,8 @@ public class FamilyParentActivity extends Activity {
         row(getString(R.string.family_parent_tv_settings), () -> open("com.android.tv.settings", new Intent(Settings.ACTION_SETTINGS)), null);
         row(getString(R.string.family_parent_play_store), () -> openApp("com.android.vending"), null);
         row(getString(R.string.family_parent_all_apps), () -> show(APPS), null);
-        String look = FamilyLooks.current(this);
-        row(getString(R.string.family_parent_theme, look == null ? getString(R.string.family_parent_theme_none) : FamilyLooks.label(look)), () -> show(THEMES),
-                getString(R.string.family_parent_theme_hint));
+        themeRow();
+        row(getString(R.string.family_parent_backgrounds), () -> show(BACKGROUNDS), null);
         row(getString(R.string.family_parent_change_pin), () -> startActivity(FamilyPinActivity.forSet(this)),
                 getString(R.string.family_parent_change_pin_hint));
         FamilyUpdate.Offer up = FamilyUpdate.offer(this);
@@ -705,6 +725,35 @@ public class FamilyParentActivity extends Activity {
     }
 
     /** The looks built into the app; picking one rewrites the theme and Home rebuilds when it next shows. */
+    private void themeRow() {
+        String look = FamilyLooks.current(this);
+        row(getString(R.string.family_parent_theme, look == null ? getString(R.string.family_parent_theme_none) : FamilyLooks.label(look)), () -> show(THEMES),
+                getString(R.string.family_parent_theme_hint));
+    }
+
+    /** Home's backgrounds: the theme's or the household's own pictures (added on the phone page), and how often. */
+    private void renderBackgrounds() {
+        heading.setText(R.string.family_parent_backgrounds);
+        int n = FamilyBackgrounds.count(this);
+        boolean mine = store.backgroundsMine();
+        row(getString(mine ? R.string.family_bg_mine : R.string.family_bg_theme, n), () -> {
+            if (n == 0) return;
+            setBackgrounds(!mine, store.backgroundsMinutes());
+        }, getString(n == 0 ? R.string.family_bg_none : R.string.family_bg_hint));
+        int m = store.backgroundsMinutes();
+        Runnable down = () -> setBackgrounds(store.backgroundsMine(), step(BG_MINUTES, store.backgroundsMinutes(), -1)),
+                up = () -> setBackgrounds(store.backgroundsMine(), step(BG_MINUTES, store.backgroundsMinutes(), 1));
+        row(getString(R.string.family_bg_every, m < 60 ? m + " min" : m / 60 + " h"), up, down, up, null);
+        themeRow();
+    }
+
+    private void setBackgrounds(boolean mine, int minutes) {
+        store.setBackgrounds(store.backgrounds(), mine, minutes);
+        FamilyCompanion.localChange(this);
+        FamilyBackgrounds.rebuildHome(this);
+        render();
+    }
+
     private void renderThemes() {
         heading.setText(getString(R.string.family_theme_heading));
         String current = FamilyLooks.current(this);

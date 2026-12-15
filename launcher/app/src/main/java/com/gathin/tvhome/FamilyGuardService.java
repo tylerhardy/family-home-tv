@@ -814,6 +814,7 @@ public class FamilyGuardService extends AccessibilityService {
         // A restart (a reboot, an update) can't know who is in front of the TV: the household's rules until picked.
         new FamilyStore(this).setActiveProfile(null);
         FamilyLooks.refresh(this);   // the default theme on a new TV; the current one again after an update
+        FamilyGate.restoreTimed(this);   // an Allow for a while outlives an update, not a reboot
         FamilyCompanion.addListener(companion);
         FamilyCompanion.sync(this);
         FamilyCompanion.startWaiting(this);
@@ -894,7 +895,7 @@ public class FamilyGuardService extends AccessibilityService {
             // Google's profile PIN, in front of a free app). Like our Home it ends the visit; what it opens is checked.
             if (visitPkg != null) {
                 Log.i(TAG, "visit to " + visitPkg + " ended by " + pkg);
-                FamilyGate.revoke(visitPkg);
+                FamilyGate.endVisit(visitPkg);
                 FamilyGate.revoke(FamilyTileActivity.TV_APP_INPUT);
             }
             visitPkg = null;
@@ -916,7 +917,7 @@ public class FamilyGuardService extends AccessibilityService {
         } else if (visitPkg != null && !visitPkg.equals(pkg)) {
             boolean handoff = FamilyGate.grantedWithin(visitPkg, HANDOFF_MS);
             Log.i(TAG, "visit to " + visitPkg + " ended by " + pkg + (handoff ? " (handoff)" : ""));
-            FamilyGate.revoke(visitPkg);
+            FamilyGate.endVisit(visitPkg);
             FamilyGate.revoke(FamilyTileActivity.TV_APP_INPUT);
             if (handoff) FamilyGate.grant(pkg);
             visitPkg = null;
@@ -925,6 +926,8 @@ public class FamilyGuardService extends AccessibilityService {
         if (!pkg.equals(getPackageName())) {
             if (visitPkg == null) channelSeen = false;   // a new visit starts clean
             visitPkg = pkg;
+            // Back within FamilyGate.BLIP_MS of another app flashing up: the same visit, no second PIN.
+            if (FamilyGate.resumeVisit(pkg)) Log.i(TAG, "visit to " + pkg + " resumed after a blip");
         }
         if (channelWindow) channelSeen = true;
         frontPkg = pkg;
