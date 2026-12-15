@@ -30,8 +30,9 @@ final class FamilyStore {
             USAGE_DAY = "usage_day", BED_START = "bed_start", BED_END = "bed_end", BED_ON = "bed_on", BED_SKIP = "bed_skip",
             WINDOW_WE_START = "window_we_start", WINDOW_WE_END = "window_we_end", BED_WE_START = "bed_we_start", BED_WE_END = "bed_we_end",
             EXTRA = "limit_extra", EXTRA_DAY = "limit_extra_day", BED_DIM = "bed_dim", BED_OFF = "bed_off",
-            RESTART_WEEKLY = "restart_weekly", RESTART_QUIET = "restart_quiet_until", RESTART_LAST = "restart_last",
-            PROFILES = "profiles", PROFILE_NOW = "profile_now";
+            RESTART_WEEKLY = "restart_weekly", RESTART_NIGHTLY = "restart_nightly", RESTART_QUIET = "restart_quiet_until", RESTART_LAST = "restart_last",
+            PROFILES = "profiles", PROFILE_NOW = "profile_now",
+            BACKGROUNDS = "backgrounds", BACKGROUNDS_MINE = "backgrounds_mine", BACKGROUNDS_MINUTES = "backgrounds_minutes";
     /** The settings each child's profile holds its own copy of, stored as "key@id". Everything else is shared. */
     static final String[] PROFILE_RULES = {LIMITS, EXTRA, EXTRA_DAY, BED_START, BED_END, BED_WE_START, BED_WE_END,
             FREE_APPS, OPEN_APPS, LOCKED_INPUTS};
@@ -425,6 +426,34 @@ final class FamilyStore {
     boolean restartWeekly() { return prefs.getBoolean(RESTART_WEEKLY, false); }
 
     void setRestartWeekly(boolean on) { prefs.edit().putBoolean(RESTART_WEEKLY, on).apply(); FamilyCompanion.localChange(ctx); }
+
+    /** With restartWeekly on: every night at 3, not only Sunday. */
+    boolean restartNightly() { return prefs.getBoolean(RESTART_NIGHTLY, false); }
+
+    void setRestartNightly(boolean on) { prefs.edit().putBoolean(RESTART_NIGHTLY, on).apply(); FamilyCompanion.localChange(ctx); }
+
+    /** The household's own pictures for Home, as the page's ids in its order (FamilyBackgrounds). Set by the page. */
+    java.util.List<String> backgrounds() {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        try {
+            org.json.JSONArray a = new org.json.JSONArray(prefs.getString(BACKGROUNDS, "[]"));
+            for (int i = 0; i < a.length(); i++) out.add(a.getString(i));
+        } catch (org.json.JSONException ignored) {
+        }
+        return out;
+    }
+
+    /** Whether Home shows those pictures instead of the look's wallpapers (both are kept). */
+    boolean backgroundsMine() { return prefs.getBoolean(BACKGROUNDS_MINE, false); }
+
+    /** How often Home moves to the next picture. */
+    int backgroundsMinutes() { return prefs.getInt(BACKGROUNDS_MINUTES, 15); }
+
+    /** From the page only, so no push back: the TV never changes them itself. */
+    void setBackgrounds(java.util.List<String> ids, boolean mine, int minutes) {
+        prefs.edit().putString(BACKGROUNDS, new org.json.JSONArray(ids).toString()).putBoolean(BACKGROUNDS_MINE, mine)
+                .putInt(BACKGROUNDS_MINUTES, Math.max(1, Math.min(minutes, 1440))).apply();
+    }
 
     /** Until this wall-clock time, a TV that comes back from a restart goes straight to standby (a scheduled one). */
     long restartQuietUntil() { return prefs.getLong(RESTART_QUIET, 0); }

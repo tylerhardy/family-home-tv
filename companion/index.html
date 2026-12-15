@@ -86,6 +86,11 @@ details.more > summary { cursor: pointer; padding: 10px 0; color: var(--mut); }
 .btns { display: flex; gap: 12px; }
 .btns button { flex: 1; min-height: 48px; font-size: 17px; }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+.bg-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-top: 10px; }
+.bg-grid figure { position: relative; margin: 0; aspect-ratio: 16 / 9; border-radius: 8px; overflow: hidden; background: var(--line); }
+.bg-grid img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.bg-grid button { position: absolute; top: 4px; right: 4px; min-height: 0; width: 28px; height: 28px; padding: 0; border-radius: 50%;
+  border: 0; background: rgba(0, 0, 0, .6); color: #fff; font-size: 16px; line-height: 28px; }
 .chips button { flex: 1 1 auto; min-width: 64px; white-space: nowrap; }   /* auto: wrap by the text's width, not 64 px */
 #msg-form { display: flex; gap: 8px; }
 #msg-text { flex: 1; min-width: 0; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; min-height: 40px; }
@@ -322,7 +327,7 @@ button.week-row { width: 100%; min-height: 0; background: none; border: 0; borde
   <section data-tab="rules" aria-labelledby="h-volmax">
     <h2 id="h-volmax">Volume limit</h2>
     <div class="row"><label for="volume_max">Highest volume, from the remote too</label>
-      <select id="volume_max"><option value="">No limit</option><option>20</option><option>30</option><option>40</option><option>50</option><option>60</option><option>70</option><option>80</option></select></div>
+      <select id="volume_max"><option value="">No limit</option></select></div>
     <div id="volsteps"></div>
     <div class="sub" id="volsteps-now" hidden></div>
     <div class="chips" style="margin-top:8px"><button id="volsteps-add">Change it by time of day</button></div>
@@ -361,8 +366,9 @@ button.week-row { width: 100%; min-height: 0; background: none; border: 0; borde
     <h2 id="h-restart">Restart</h2>
     <div class="row"><span>Restart the TV<br><span class="sub">If a show won't start or the sound is gone. About a minute.</span></span>
       <button id="restart-tv">Restart</button></div>
-    <div class="row"><span>Restart every week<br><span class="sub">Sunday 3 a.m., only while the TV is in standby; it goes back to standby after</span></span>
-      <button class="switch" id="restart_weekly" role="switch" aria-checked="false" aria-label="Restart every week"></button></div>
+    <div class="row"><span>Restart on its own<br><span class="sub">3 a.m., only while the TV is in standby; it goes back to standby after</span></span>
+      <div class="chips" id="restart-every" role="group" aria-label="Restart on its own">
+      <button data-every="off">Off</button><button data-every="week">Sundays</button><button data-every="night">Every night</button></div></div>
   </section>
 
   <section data-tab="tv" aria-labelledby="h-versions">
@@ -381,6 +387,18 @@ button.week-row { width: 100%; min-height: 0; background: none; border: 0; borde
     <div class="row"><label for="look">TV theme</label><select id="look"></select></div>
     <div class="row"><label for="relock_minutes">Relock after standby</label>
       <select id="relock_minutes"><option value="5">5 min</option><option value="15">15 min</option><option value="30">30 min</option><option value="60">1 h</option><option value="120">2 h</option><option value="240">4 h</option></select></div>
+  </section>
+
+  <section data-tab="tv" aria-labelledby="h-bg">
+    <h2 id="h-bg">Backgrounds</h2>
+    <div class="row"><span>Home shows</span><div class="chips" id="bg-source" role="group" aria-label="Home's backgrounds">
+      <button data-bg="look">The theme's</button><button data-bg="mine">Our pictures</button></div></div>
+    <div class="row"><label for="bg-minutes">Next picture every</label>
+      <select id="bg-minutes"><option value="1">1 min</option><option value="5">5 min</option><option value="15">15 min</option><option value="60">1 h</option><option value="240">4 h</option><option value="1440">day</option></select></div>
+    <div class="bg-grid" id="bg-grid"></div>
+    <div class="sub" id="bg-sub"></div>
+    <div class="chips" style="margin-top:8px"><button id="bg-add">+ Add pictures</button></div>
+    <input type="file" id="bg-file" accept="image/*" multiple hidden>
   </section>
 
   <section data-tab="tv" aria-labelledby="h-backup">
@@ -447,7 +465,7 @@ const OWN = new Set(["Home", "PIN screen", "Parent area", "Settings", "Package i
 // Lines a parent acts on or wants to know; the rest (each app opened, titles, screen off) under Everything.
 const HEALTH = { gate: "PIN gatekeeper", homekey: "Home button", media: "Show titles", perm: "Self-repair permission",
   home: "Home screen", pin: "Parent PIN" };
-const IMPORTANT = new Set(["asked", "allow", "deny", "unlock", "parent", "lockout", "lock", "free", "msg", "cmd", "sleep", "volmax", "volsteps", "who", "restart", "restartweekly", "remote", "pin", "health", "update"]);
+const IMPORTANT = new Set(["asked", "allow", "deny", "unlock", "parent", "lockout", "lock", "free", "msg", "cmd", "sleep", "volmax", "volsteps", "who", "restart", "restartweekly", "restartnightly", "remote", "pin", "health", "update", "bg", "bgsource"]);
 
 function toast(msg) { const t = $("toast"); t.textContent = msg; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => t.hidden = true, 2500); }
 function localDate(d) { return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
@@ -630,7 +648,9 @@ function renderBedtime(s) {
     (b.bed_weekend ? "school nights" + weekendText(b.bed_weekend, "Fri and Sat nights") : "every night") + forWhom();
   renderWeekend("we-bed", "we-bed-times", "bed_we_start", "bed_we_end", b.bed_weekend);
   $("bed_dim").setAttribute("aria-checked", s.bed_dim !== false);
-  $("restart_weekly").setAttribute("aria-checked", s.restart_weekly === true);
+  const every = s.restart_weekly !== true ? "off" : s.restart_nightly === true ? "night" : "week";
+  for (const b of document.querySelectorAll("#restart-every button")) b.setAttribute("aria-pressed", b.dataset.every === every);
+  renderBackgrounds(s);
   if (document.activeElement !== $("bed_off")) $("bed_off").value = String(s.bed_off || 0);
   setTime("bed_start", b.bed_start); setTime("bed_end", b.bed_end);
   const today = localDate(new Date()), skipping = s.bed_skip && s.bed_skip >= today;
@@ -709,7 +729,8 @@ function volStepNow(steps, d = new Date()) {
 const volCap = s => { const n = volStepNow(s.volume_steps); return n ? n.step.max : s.volume_max; };
 // The server sorts too, but the page keeps its own copy after a save.
 const sortSteps = t => t.volume_steps.sort((a, b) => a.from < b.from ? -1 : a.from > b.from ? 1 : 0);
-const VOL_LEVELS = [10, 20, 30, 40, 45, 50, 55, 60, 65, 70, 80, 90, 100];
+// Every level from 1: with a soundbar, one step of the TV's volume is a big change (2026-12-12).
+const VOL_LEVELS = Array.from({ length: 100 }, (_, i) => i + 1);
 function renderVolSteps(s) {
   const steps = s.volume_steps || [], box = $("volsteps");
   $("volume_max").closest(".row").hidden = steps.length > 0;
@@ -902,7 +923,10 @@ function logText(e) {
       : "TV health: back on: " + (e.on || []).map(x => HEALTH[x] || x).join(", ");
     case "update": return e.done ? "TV updated to " + e.done : "TV update to " + e.asked + " asked" + who;
     case "restart": return e.label === "weekly" ? "Weekly restart" : "Weekly restart didn't run" + (e.label ? ": " + e.label.replace(/^failed: /, "") : "");
-    case "restartweekly": return (e.on ? "Weekly restart on" : "Weekly restart off") + who;
+    case "bg": return (e.added > 0 ? "Picture added" : "Picture removed") + " (" + e.n + " now)" + who;
+    case "bgsource": return (e.mine ? "Home shows your pictures" : "Home shows the theme's backgrounds") + who;
+    case "restartweekly": return (e.on ? "Restart on its own on" : "Restart on its own off") + who;
+    case "restartnightly": return (e.on ? "Restart every night" : "Restart Sundays only") + who;
     case "volsteps": return (e.steps && e.steps.length ? "Volume by time of day: " + e.steps.map(x => "from " + hmLabel(x.from) + " " + x.max + (x.set ? " (set)" : "")).join(", ") : "Volume by time of day removed") + who;
     case "volmax": return (e.v ? "Volume limit " + e.v : "Volume limit removed") + who;
     default: return e.k;
@@ -1160,6 +1184,7 @@ $("sleep-at-go").onclick = () => {
   change(s => s.sleep_at = end.toISOString(), "TV turns off at " + clock(end));
 };
 $("sleep-cancel").onclick = () => change(s => s.sleep_at = null, "Sleep timer cancelled");
+$("volume_max").append(...VOL_LEVELS.map(v => new Option(String(v), String(v))));
 $("volume_max").onchange = e => change(s => s.volume_max = e.target.value ? Number(e.target.value) : null,
   e.target.value ? "Volume limit " + e.target.value : "No volume limit");
 $("snap-btn").onclick = async () => {
@@ -1218,7 +1243,66 @@ $("skip").onclick = () => {
 $("bed_on").onclick = () => change(s => s.bed_on = !s.bed_on, doc.settings.bed_on ? "Bedtime off" : "Bedtime on");
 $("bed_off").onchange = () => { const m = Number($("bed_off").value);
   change(s => s.bed_off = m, m ? "TV off " + (m === 60 ? "1 h" : m + " min") + " after bedtime starts" : "TV stays on at bedtime"); };
-$("restart_weekly").onclick = () => change(s => s.restart_weekly = s.restart_weekly !== true, doc.settings.restart_weekly === true ? "Weekly restart off" : "Weekly restart on, Sunday 3 a.m.");
+// Backgrounds: the household's own pictures for Home. The phone sizes each one to the TV's screen (1920x1080, cropped
+// to fill it) before it goes up, so the server stores and the TV fetches small JPEGs and needs no image library.
+function renderBackgrounds(s) {
+  const ids = s.backgrounds || [], mine = s.background_source === "mine";
+  for (const b of document.querySelectorAll("#bg-source button")) b.setAttribute("aria-pressed", (b.dataset.bg === "mine") === mine);
+  if (document.activeElement !== $("bg-minutes")) $("bg-minutes").value = String(s.background_minutes || 15);
+  $("bg-minutes").closest(".row").hidden = ids.length < 2;
+  const grid = $("bg-grid"), have = [...grid.children].map(f => f.dataset.id);
+  if (have.join() !== ids.join()) {
+    grid.replaceChildren(...ids.map(id => {
+      const f = document.createElement("figure"); f.dataset.id = id;
+      const img = document.createElement("img"); img.src = "api/backgrounds/" + id + ".jpg"; img.alt = ""; img.loading = "lazy";
+      const del = document.createElement("button"); del.textContent = "×"; del.setAttribute("aria-label", "Remove this picture");
+      del.onclick = async () => {
+        if (!confirm("Remove this picture?")) return;
+        const r = await fetch("api/backgrounds?id=" + id, { method: "DELETE" });
+        if (!r.ok) return toast("Not removed: " + r.status);
+        await load(); toast("Picture removed");
+      };
+      f.append(img, del); return f;
+    }));
+  }
+  $("bg-sub").textContent = !ids.length ? "No pictures yet. Add some from this phone; the TV shows them once you pick Our pictures."
+    : ids.length + (ids.length === 1 ? " picture" : " pictures") + (mine ? ", on Home now" : ". Home shows the theme's until you pick Our pictures") + ". The theme's stay too.";
+}
+for (const b of document.querySelectorAll("#bg-source button")) b.onclick = () => {
+  const mine = b.dataset.bg === "mine";
+  if (mine && !(doc.settings.backgrounds || []).length) return toast("Add a picture first");
+  change(s => s.background_source = mine ? "mine" : "look", mine ? "Home shows your pictures" : "Home shows the theme's backgrounds");
+};
+$("bg-minutes").onchange = e => change(s => s.background_minutes = Number(e.target.value), "Pictures change every " + e.target.selectedOptions[0].text);
+$("bg-add").onclick = () => $("bg-file").click();
+$("bg-file").onchange = async e => {
+  const files = [...e.target.files]; e.target.value = ""; let added = 0;
+  for (const f of files) {
+    try {
+      const jpeg = await screenSized(f);
+      const r = await fetch("api/backgrounds", { method: "PUT", headers: { "Content-Type": "image/jpeg" }, body: jpeg });
+      if (!r.ok) { const er = await r.json().catch(() => ({})); toast("Not added: " + (er.error || r.status)); break; }
+      added++; toast("Adding pictures: " + added + " of " + files.length);
+    } catch (_) { toast("Couldn't read " + f.name); }
+  }
+  if (added) { await load(); toast(added === 1 ? "Picture added" : added + " pictures added"); }
+};
+// Draws the picture filling a 1920x1080 frame (the middle kept) and encodes it as a JPEG.
+async function screenSized(file) {
+  const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
+  const W = 1920, H = 1080, k = Math.max(W / bmp.width, H / bmp.height);
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const w = bmp.width * k, h = bmp.height * k;
+  c.getContext("2d").drawImage(bmp, (W - w) / 2, (H - h) / 2, w, h);
+  bmp.close && bmp.close();
+  return await new Promise((ok, no) => c.toBlob(b => b ? ok(b) : no(new Error("encode")), "image/jpeg", 0.85));
+}
+
+for (const b of document.querySelectorAll("#restart-every button")) b.onclick = () => {
+  const every = b.dataset.every;
+  change(s => { s.restart_weekly = every !== "off"; s.restart_nightly = every === "night"; },
+    every === "off" ? "The TV won't restart on its own" : every === "night" ? "The TV restarts every night at 3 a.m." : "The TV restarts Sundays at 3 a.m.");
+};
 $("restart-tv").onclick = () => { if (confirm("Restart the TV? It turns off and back on, which takes about a minute.")) command("restart"); };
 $("bed_dim").onclick = () => change(s => s.bed_dim = s.bed_dim === false, doc.settings.bed_dim === false ? "Wind-down on" : "Wind-down off");
 $("bed-skip").onclick = () => {

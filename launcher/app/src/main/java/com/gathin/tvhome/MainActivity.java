@@ -439,7 +439,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** Keeps the Home clocks moving on Android before 12 when the firmware stops ACTION_TIME_TICK (see ClockRefresh). */
     private ClockRefresh clockRefresh;
     /** family: the padlocks follow a change from the companion page while Home is in front. */
-    private final FamilyCompanion.Listener companion = () -> handler.post(this::refreshBadges);
+    private final FamilyCompanion.Listener companion = () -> handler.post(() -> {
+        refreshBadges();
+        // family: the page changed Home's pictures (FamilyBackgrounds) while Home is in front: show them now.
+        if (resumed && Config.settingsChanged(settingsRevision, settingsRevision())) recreate();
+    });
 
     private void refreshBadges() {
         if (adapter != null && grid != null) adapter.refreshBadges(grid);

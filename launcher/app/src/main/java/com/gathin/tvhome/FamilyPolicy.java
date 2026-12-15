@@ -326,7 +326,12 @@ final class FamilyPolicy {
      * without restarting, because the TV restarted in the last 12 hours. RESTART: mark today done and restart.
      */
     static WeeklyRestart weeklyRestart(ZonedDateTime now, String lastDay, boolean screenOn, long upMs) {
-        if (now.getDayOfWeek() != java.time.DayOfWeek.SUNDAY || now.getHour() != 3) return WeeklyRestart.WAIT;
+        return weeklyRestart(now, lastDay, screenOn, upMs, false);
+    }
+
+    /** The same, with nightly: every night at 3, not only Sunday. */
+    static WeeklyRestart weeklyRestart(ZonedDateTime now, String lastDay, boolean screenOn, long upMs, boolean nightly) {
+        if ((!nightly && now.getDayOfWeek() != java.time.DayOfWeek.SUNDAY) || now.getHour() != 3) return WeeklyRestart.WAIT;
         if (now.toLocalDate().toString().equals(lastDay) || screenOn) return WeeklyRestart.WAIT;
         return upMs < WEEKLY_RESTART_MIN_UP_MS ? WeeklyRestart.SKIP : WeeklyRestart.RESTART;
     }

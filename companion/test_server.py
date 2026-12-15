@@ -25,6 +25,7 @@ def start(trust=False):
     server.Handler.hub = server.Hub()
     server.Handler.activity = server.Activity(d / "activity.json")
     server.Handler.remote_dir = d / "remote"
+    server.Handler.bg_dir = d / "backgrounds"
     server.Handler.token_sha = server.hashlib.sha256(b"tv-secret").hexdigest()
     server.Handler.auth = server.Auth(d, trust)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
@@ -776,3 +777,48 @@ class Restart(Base):
         log = json.loads(self.req("GET", "/api/activity").data)["events"]
         self.assertEqual([e.get("on") for e in log if e["k"] == "restartweekly"], [True])
         self.assertEqual([e.get("label") for e in log if e["k"] == "restart"], ["weekly"])
+        # Nightly: a separate flag; a launcher before 1.5.0 pushes without it and it stays on.
+        doc = json.loads(self.req("GET", "/api/state").data)
+        self.assertIs(doc["settings"]["restart_nightly"], False)
+        st = dict(doc["settings"], restart_nightly=True)
+        self.assertEqual(self.req("PUT", "/api/settings", json.dumps({"rev": doc["rev"], "settings": st}), js).status, 200)
+        old = {k: v for k, v in st.items() if k != "restart_nightly"}
+        self.assertEqual(self.req("PUT", "/tv/settings", json.dumps({"settings": old}), tv).status, 200)
+        self.assertIs(json.loads(self.req("GET", "/api/state").data)["settings"]["restart_nightly"], True)
+        log = json.loads(self.req("GET", "/api/activity").data)["events"]
+        self.assertEqual([e.get("on") for e in log if e["k"] == "restartnightly"], [True])
+
+
+class Backgrounds(Base):
+    trust = True
+
+    def test_add_fetch_switch_delete_and_old_launcher(self):
+        tv = {"Authorization": "Bearer tv-secret", "Content-Type": "application/json"}
+        js = {"Content-Type": "application/json", "Remote-User": "parent"}
+        jpeg = b"\xff\xd8\xff\xe0" + b"x" * 1000
+        self.assertEqual(self.req("PUT", "/api/backgrounds", b"not a jpeg", {"Remote-User": "parent"}).status, 400)
+        r = self.req("PUT", "/api/backgrounds", jpeg, {"Remote-User": "parent", "Content-Type": "image/jpeg"})
+        self.assertEqual(r.status, 200)
+        bid = json.loads(r.data)["id"]
+        doc = json.loads(self.req("GET", "/api/state").data)
+        self.assertEqual(doc["settings"]["backgrounds"], [bid])
+        self.assertEqual(doc["settings"]["background_source"], "look")
+        self.assertEqual(self.req("GET", f"/api/backgrounds/{bid}.jpg").data, jpeg)
+        self.assertEqual(self.req("GET", f"/tv/backgrounds/{bid}.jpg").status, 401)
+        self.assertEqual(self.req("GET", f"/tv/backgrounds/{bid}.jpg", None, tv).data, jpeg)
+        st = dict(doc["settings"], background_source="mine", background_minutes=60)
+        self.assertEqual(self.req("PUT", "/api/settings", json.dumps({"rev": doc["rev"], "settings": st}), js).status, 200)
+        bad = dict(st, background_minutes=7)
+        doc = json.loads(self.req("GET", "/api/state").data)
+        self.assertEqual(self.req("PUT", "/api/settings", json.dumps({"rev": doc["rev"], "settings": bad}), js).status, 400)
+        # A launcher before 1.5.0 pushes without the keys: the pictures and the choice stay.
+        old = {k: v for k, v in doc["settings"].items() if not k.startswith("background")}
+        self.assertEqual(self.req("PUT", "/tv/settings", json.dumps({"settings": old}), tv).status, 200)
+        s = json.loads(self.req("GET", "/api/state").data)["settings"]
+        self.assertEqual((s["backgrounds"], s["background_source"], s["background_minutes"]), ([bid], "mine", 60))
+        self.assertEqual(self.req("DELETE", f"/api/backgrounds?id={bid}", None, {"Remote-User": "parent"}).status, 200)
+        self.assertEqual(json.loads(self.req("GET", "/api/state").data)["settings"]["backgrounds"], [])
+        self.assertEqual(self.req("GET", f"/api/backgrounds/{bid}.jpg").status, 404)
+        log = json.loads(self.req("GET", "/api/activity").data)["events"]
+        self.assertEqual([e.get("added") for e in log if e["k"] == "bg"], [1, -1])
+        self.assertEqual([e.get("mine") for e in log if e["k"] == "bgsource"], [True])

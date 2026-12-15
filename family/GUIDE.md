@@ -74,7 +74,7 @@ The companion app does what the Parent tile does, from your phone, plus a few th
 | Remote | A full remote, an input switch without the PIN, and a sleep timer that warns at 5 and 1 minutes |
 | Rules | Free time, app locks, bedtime, daily limits (with today's minutes), input tiles, and the volume limit, which can change by time of day (say 50 from 6 AM and 60 from 5 PM; a lower limit turns the volume down, a higher one only lets it go higher unless its switch turns the volume to it at that time) |
 | Activity | Screen time today by app, the last 7 days, and a log of what happened |
-| TV | TV health, Restart (now, or every week), the theme, Relock after standby, and when the TV last checked in |
+| TV | TV health, Restart (now, Sundays, or every night), the theme, Backgrounds (add your own pictures, delete them, set how often they change, and switch between the theme's wallpapers and yours; both sets are kept), Relock after standby, and when the TV last checked in |
 
 On a phone, **Add to Home Screen** makes it an app icon.
 

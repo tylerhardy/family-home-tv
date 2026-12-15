@@ -106,9 +106,18 @@ Remove `update/` to withdraw an offer.
 ## Restart
 
 The `restart` command (`/api/command`) restarts the TV: the launcher opens the TV's power menu and presses Restart, as
-a parent would. `restart_weekly` in the settings does the same every Sunday between 3 and 4 AM, the TV's time, while
+a parent would. `restart_weekly` in the settings does the same every Sunday between 3 and 4 AM (every night with `restart_nightly` as well, launcher 1.5.0), the TV's time, while
 the screen is off and the TV has been up 12 hours or more; it goes back to standby afterwards. A restart the TV runs
 itself logs a `restart` event. Both need launcher 1.4.0 or later; an older one answers "Unknown command".
+
+## Backgrounds
+
+The TV tab's Backgrounds section keeps the household's own pictures beside the theme's wallpapers. The page scales and
+crops each picture to 1920x1080 and uploads it as a JPEG (`PUT /api/backgrounds`, 3 MB at most, 40 pictures);
+`DELETE /api/backgrounds?id=` removes one. The settings hold the list (`backgrounds`), which set Home shows
+(`background_source`, `look` for the theme or `mine`) and how often our pictures change (`background_minutes`). The TV
+downloads new pictures from `/tv/backgrounds/<id>.jpg`, deletes ones no longer listed, and rebuilds Home. Switching
+back to `look` deletes nothing. Needs launcher 1.5.0 or later; an older one keeps the theme's wallpapers.
 
 ## Files
 

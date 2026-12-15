@@ -274,7 +274,10 @@ final class FamilyCompanion {
             apply(ctx, doc.getJSONObject("settings"));
             p.edit().putLong(REV, doc.getLong("rev")).apply();
             Log.i(TAG, "applied revision " + doc.getLong("rev"));
+            FamilyBackgrounds.sync(ctx, base, token);   // before the listeners, so Home rebuilds with the pictures there
             for (Listener l : LISTENERS) l.onRulesChanged();
+        } else {
+            FamilyBackgrounds.sync(ctx, base, token);   // a picture that failed to arrive: tried again (cheap when none)
         }
         pullMessage(ctx, base, token);
     }
@@ -406,6 +409,10 @@ final class FamilyCompanion {
         s.put("bed_dim", store.bedDim());
         s.put("bed_off", store.bedOff());
         s.put("restart_weekly", store.restartWeekly());
+        s.put("restart_nightly", store.restartNightly());
+        s.put("backgrounds", new JSONArray(store.backgrounds()));
+        s.put("background_source", store.backgroundsMine() ? "mine" : "look");
+        s.put("background_minutes", store.backgroundsMinutes());
         LocalDate bedSkip = store.bedSkip();
         s.put("bed_skip", bedSkip == null ? JSONObject.NULL : bedSkip.toString());
         s.put("window_weekend", hours(store.windowWeekendStart(), store.windowWeekendEnd()));
@@ -597,6 +604,18 @@ final class FamilyCompanion {
             if (s.has("bed_dim") && s.getBoolean("bed_dim") != store.bedDim()) store.setBedDim(s.getBoolean("bed_dim"));
             if (s.has("bed_off") && s.optInt("bed_off", 0) != store.bedOff()) store.setBedOff(s.optInt("bed_off", 0));
             if (s.has("restart_weekly") && s.getBoolean("restart_weekly") != store.restartWeekly()) store.setRestartWeekly(s.getBoolean("restart_weekly"));
+            if (s.has("restart_nightly") && s.getBoolean("restart_nightly") != store.restartNightly()) store.setRestartNightly(s.getBoolean("restart_nightly"));
+            if (s.has("backgrounds")) {
+                JSONArray a = s.getJSONArray("backgrounds");
+                java.util.List<String> ids = new java.util.ArrayList<>();
+                for (int i = 0; i < a.length(); i++) ids.add(a.getString(i));
+                boolean mine = "mine".equals(s.optString("background_source", "look"));
+                int minutes = s.optInt("background_minutes", 15);
+                if (!ids.equals(store.backgrounds()) || mine != store.backgroundsMine() || minutes != store.backgroundsMinutes()) {
+                    store.setBackgrounds(ids, mine, minutes);
+                    FamilyBackgrounds.rebuildHome(ctx);
+                }
+            }
             if (s.has("bed_skip")) {
                 LocalDate bk = s.isNull("bed_skip") ? null : LocalDate.parse(s.getString("bed_skip"));
                 if (bk == null ? store.bedSkip() != null : !bk.equals(store.bedSkip())) store.setBedSkip(bk);

@@ -213,8 +213,12 @@ public class FamilyParentActivity extends Activity {
                         : getResources().getQuantityString(R.plurals.family_health_row_off, off, off),
                 () -> show(HEALTH), getString(R.string.family_health_row_hint));
         row(getString(R.string.family_parent_restart), this::confirmRestart, getString(R.string.family_parent_restart_hint));
-        row(getString(store.restartWeekly() ? R.string.family_parent_restart_weekly_on : R.string.family_parent_restart_weekly_off), () -> {
-            store.setRestartWeekly(!store.restartWeekly());
+        row(getString(!store.restartWeekly() ? R.string.family_parent_restart_weekly_off
+                : store.restartNightly() ? R.string.family_parent_restart_nightly_on : R.string.family_parent_restart_weekly_on), () -> {
+            // Off, then Sundays, then every night, then off.
+            if (!store.restartWeekly()) { store.setRestartNightly(false); store.setRestartWeekly(true); }
+            else if (!store.restartNightly()) store.setRestartNightly(true);
+            else { store.setRestartWeekly(false); store.setRestartNightly(false); }
             render();
         }, getString(R.string.family_parent_restart_weekly_hint));
         row(getString(R.string.family_parent_tv_settings), () -> open("com.android.tv.settings", new Intent(Settings.ACTION_SETTINGS)), null);

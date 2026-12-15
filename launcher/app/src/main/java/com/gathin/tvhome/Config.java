@@ -717,6 +717,16 @@ final class Config {
             wallpaper = chosen.isEmpty() ? null : chosen.get(0);
             wallpaperEnabled = !chosen.isEmpty();
         }
+        // family: the household's own pictures from the companion page, while it says "Our pictures" (FamilyBackgrounds).
+        // They replace the look's for as long as that holds; the look's stay on the TV for when it doesn't.
+        List<File> ours = FamilyBackgrounds.shown(ctx);
+        if (!ours.isEmpty()) {
+            wallpapers.clear();
+            wallpapers.addAll(ours);
+            wallpaper = ours.get(0);
+            wallpaperEnabled = true;
+            rotationMinutes = ours.size() > 1 ? new FamilyStore(ctx).backgroundsMinutes() : 0;
+        }
         // A festive skin comes only from a theme; config.xml has no festival. seasonal_skin names one the same way
         // but launchers before it ignore the key, so a theme can carry it without older ones showing the diya skin.
         Festival festival = json == null ? Festival.NONE : Festival.parse(festivalName(json),

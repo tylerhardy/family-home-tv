@@ -603,8 +603,9 @@ public class FamilyGuardService extends AccessibilityService {
         FamilyStore st = new FamilyStore(this);
         if (!st.restartWeekly() || restarting) return;
         ZonedDateTime now = ZonedDateTime.now();
+        boolean nightly = st.restartNightly();
         FamilyPolicy.WeeklyRestart w = FamilyPolicy.weeklyRestart(now, st.restartLast(), screenOn(),
-                SystemClock.elapsedRealtime());
+                SystemClock.elapsedRealtime(), nightly);
         if (w == FamilyPolicy.WeeklyRestart.WAIT) return;
         st.setRestartLast(now.toLocalDate().toString());
         if (w == FamilyPolicy.WeeklyRestart.SKIP) {
@@ -612,7 +613,7 @@ public class FamilyGuardService extends AccessibilityService {
             return;
         }
         Log.i(TAG, "weekly restart");
-        FamilyCompanion.event(this, "restart", "weekly", null);
+        FamilyCompanion.event(this, "restart", nightly ? "nightly" : "weekly", null);
         restartTv(true, (ok, err) -> {
             if (!ok) {
                 Log.w(TAG, "weekly restart: " + err);
@@ -882,6 +883,9 @@ public class FamilyGuardService extends AccessibilityService {
         boolean channelWindow = TCL_CHANNEL.equals(pkg);
         if (TV_PARTS.contains(pkg)) pkg = FamilyTileActivity.TV_APP;
         if (SETTINGS_PARTS.contains(pkg)) pkg = TV_SETTINGS;
+        if (FamilyTileActivity.TV_APP.equals(pkg) && !pkg.equals(frontPkg)) {
+            tvSettleUntil = SystemClock.uptimeMillis() + TV_SETTLE_MS;
+        }
         String cls = e.getClassName() == null ? null : e.getClassName().toString();
         FamilyStore store = new FamilyStore(this);
         if (store.alwaysOpen().contains(pkg) && !pkg.equals(getPackageName())) return;   // overlays: no visit
@@ -1032,8 +1036,23 @@ public class FamilyGuardService extends AccessibilityService {
         if (Boolean.TRUE.equals(open)) return;
         // Unreadable: trust an input tile opened this visit rather than cover a game console.
         if (open == null && FamilyGate.isUnlocked(this, FamilyTileActivity.TV_APP_INPUT)) return;
+        // The TV app's window shows before the TV has switched to what opened it, so the input still read as the
+        // last one: AirPlay from a phone got the PIN for Live TV (2026-12-14). Read it again once it has settled.
+        long wait = tvSettleUntil - SystemClock.uptimeMillis();
+        if (wait > 0) {
+            handler.removeCallbacks(tvSettled);
+            handler.postDelayed(tvSettled, wait);
+            return;
+        }
         cover(tv, why + " (input " + currentDeviceId() + ")");
     }
+
+    /** Until this uptime, the TV app just came to the front and its input may not have switched yet. */
+    private long tvSettleUntil;
+    private static final long TV_SETTLE_MS = 2_000;
+    private final Runnable tvSettled = () -> {
+        if (FamilyTileActivity.TV_APP.equals(frontPkg)) check("settled");
+    };
 
     /**
      * True for an open HDMI input or a cast, false for Live TV or a locked input, null when unreadable. TCL reports

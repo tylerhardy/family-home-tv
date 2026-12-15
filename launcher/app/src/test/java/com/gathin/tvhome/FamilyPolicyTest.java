@@ -443,6 +443,11 @@ public class FamilyPolicyTest {
         assertEquals(FamilyPolicy.WeeklyRestart.WAIT, FamilyPolicy.weeklyRestart(sun3.withHour(2), "", false, 7 * day));
         assertEquals(FamilyPolicy.WeeklyRestart.WAIT, FamilyPolicy.weeklyRestart(sun3.minusDays(1), "", false, 7 * day));
         assertEquals(FamilyPolicy.WeeklyRestart.RESTART, FamilyPolicy.weeklyRestart(sun3.withMinute(59), "2026-12-06", false, 7 * day));
+        // Nightly: any day at 3, once a day, and still not within 12 h of a restart.
+        assertEquals(FamilyPolicy.WeeklyRestart.RESTART, FamilyPolicy.weeklyRestart(sun3.minusDays(1), "2026-12-11", false, day, true));
+        assertEquals(FamilyPolicy.WeeklyRestart.WAIT, FamilyPolicy.weeklyRestart(sun3.minusDays(1), sun3.minusDays(1).toLocalDate().toString(), false, day, true));
+        assertEquals(FamilyPolicy.WeeklyRestart.WAIT, FamilyPolicy.weeklyRestart(sun3.minusDays(1).withHour(2), "", false, day, true));
+        assertEquals(FamilyPolicy.WeeklyRestart.SKIP, FamilyPolicy.weeklyRestart(sun3.minusDays(1), "", false, 3_600_000L, true));
     }
 
     @Test

@@ -35,8 +35,9 @@
     <string name="family_parent_tv_settings">TV settings</string>
     <string name="family_parent_restart">Restart the TV</string>
     <string name="family_parent_restart_hint">If a show won\'t start or the sound is gone, a restart clears it. About a minute.</string>
-    <string name="family_parent_restart_weekly_on">Weekly restart: ON, Sunday 3 a.m.  (turn off)</string>
-    <string name="family_parent_restart_weekly_off">Weekly restart: OFF  (turn on)</string>
+    <string name="family_parent_restart_weekly_on">Restart on its own: Sundays 3 a.m.  (change to every night)</string>
+    <string name="family_parent_restart_nightly_on">Restart on its own: every night 3 a.m.  (turn off)</string>
+    <string name="family_parent_restart_weekly_off">Restart on its own: OFF  (turn on, Sundays)</string>
     <string name="family_parent_restart_weekly_hint">Only while the TV is in standby; it goes back to standby after.</string>
     <string name="family_restart_title">Restart the TV?</string>
     <string name="family_restart_message">The TV turns off and back on, which takes about a minute.</string>

@@ -51,6 +51,11 @@ PIN: PUT /api/pin {pin} sets a new parent PIN on the TV, for a forgotten one. Th
 launcher does (pin_hash) and sends only the hash, as a "pin" command; the TV stores it, clears any lockout and
 says so on screen. The activity log and the alert channels record that it changed, never the PIN or its hash.
 
+Backgrounds: PUT /api/backgrounds with a JPEG adds a picture for Home (the page sizes it to the screen first) and
+DELETE /api/backgrounds?id=... removes one; both change the settings' "backgrounds" list, so the TV hears it like any
+change and fetches the files from /tv/backgrounds/<id>.jpg. The page shows them from /api/backgrounds/<id>.jpg.
+"background_source" picks the look's wallpapers or these, without removing either. Kept in DIR/backgrounds/.
+
 Standard library only (plus the openssl CLI the image has), so the container is just python:3-slim.
 """
 import argparse
@@ -76,7 +81,7 @@ import atvremote
 HERE = Path(__file__).resolve().parent
 VERSION_NAME = re.compile(r"^[0-9][0-9A-Za-z.+-]{0,39}$")
 # This page's own version, shown on its TV tab. A release bumps it with the add-on's (tests check they match).
-PAGE_VERSION = "1.4.2"
+PAGE_VERSION = "1.5.0"
 FIRST_REMOTE_UPDATE = 110302   # the first launcher that knows the update command
 PKG = re.compile(r"^[A-Za-z0-9_.]{1,200}(/[A-Za-z0-9_.$]{1,200})?$")
 HHMM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -110,6 +115,7 @@ DEFAULTS = {
     "bed_on": True,               # bedtime: every night from bed_start to bed_end everything asks for the PIN
     "bed_dim": True,              # the screen dims over the five minutes before bedtime
     "restart_weekly": False,      # the TV restarts early on Sunday while in standby (its audio service wedges)
+    "restart_nightly": False,     # with restart_weekly: every night at 3, not only Sunday (launcher 1.5.0)
     "bed_off": 0,                 # minutes after bedtime starts that the TV turns off (sleep timer); 0 for never
     "bed_start": "00:00",         # start equal to end: no bedtime set
     "bed_end": "00:00",
@@ -117,6 +123,9 @@ DEFAULTS = {
     "window_weekend": None,       # {"start", "end"}: Saturday and Sunday's free time; null for the same every day
     "bed_weekend": None,          # {"start", "end"}: Friday and Saturday nights' bedtime; null for the same
     "limit_extra": None,          # {"day": YYYY-MM-DD, "minutes": {package: n}}: extra minutes on that day's limits
+    "backgrounds": [],            # the household's own pictures for Home, as ids of DIR/backgrounds/<id>.jpg (BG_MAX)
+    "background_source": "look",  # "look": the look's own wallpapers; "mine": the pictures above, kept either way
+    "background_minutes": 15,     # how often Home moves to the next of the pictures (BG_MINUTES)
     "profiles": [],               # children: [{"id", "name", "access", "limits", "bed_start", "bed_end",
                                   # "bed_weekend", "limit_extra", "pins": {tile: bool}}]; the rules above are the
                                   # household's, used when nobody picked a name on the TV
@@ -128,6 +137,9 @@ AVATARS = ("🦊", "🐼", "🦁", "🐸", "🐙", "🦄", "🐯", "🐧")
 WEEKEND_DAYS, WEEKEND_NIGHTS = (5, 6), (4, 5)   # date.weekday(): free time Sat and Sun, bedtime Fri and Sat nights
 BED_OFF_CHOICES = (0, 15, 30, 60)  # the launcher's FamilyPolicy.BED_OFF_CHOICES
 ALLOW_MINUTES = (15, 30, 60)      # an Allow for this long; none for the visit
+BG_ID = re.compile(r"^[0-9a-f]{12}$")
+BG_MAX, BG_BYTES = 40, 3 * 1024 * 1024   # pictures kept, and the size of each: the page sends 1920x1080 JPEGs
+BG_MINUTES = (1, 5, 15, 60, 240, 1440)
 PIN_ITERATIONS = 20_000          # the launcher's FamilyPin.ITERATIONS
 PIN_FORMAT = re.compile(r"^[0-9]{4,8}$")
 COMMANDS = ("home", "off", "on", "volume", "mute", "unmute", "input", "menu", "sources", "profile", "restart")
@@ -435,8 +447,12 @@ def settings_events(old, new, by, activity):
         activity.add("volmax", v=new.get("volume_max"), by=by)
     if bool(old.get("restart_weekly")) != bool(new.get("restart_weekly")):
         activity.add("restartweekly", on=bool(new.get("restart_weekly")), by=by)
+    if bool(old.get("restart_nightly")) != bool(new.get("restart_nightly")):
+        activity.add("restartnightly", on=bool(new.get("restart_nightly")), by=by)
     if (old.get("volume_steps") or []) != (new.get("volume_steps") or []):
         activity.add("volsteps", steps=new.get("volume_steps") or [], by=by)
+    if old.get("background_source", "look") != new.get("background_source", "look"):
+        activity.add("bgsource", mine=new.get("background_source") == "mine", by=by)
 
 
 def now():
@@ -799,6 +815,7 @@ def validate(s):
     out["bed_on"] = bool(s.get("bed_on", True))
     out["bed_dim"] = bool(s.get("bed_dim", True))
     out["restart_weekly"] = bool(s.get("restart_weekly", False))
+    out["restart_nightly"] = bool(s.get("restart_nightly", False))
     off = s.get("bed_off", 0)
     if off is None:
         off = 0
@@ -818,6 +835,19 @@ def validate(s):
         out[k] = _pair(s.get(k), k)
     out["limit_extra"] = _extra(s.get("limit_extra"))
     out["profiles"] = _profiles(s.get("profiles"))
+    bgs = s.get("backgrounds") or []
+    if not isinstance(bgs, list) or len(bgs) > BG_MAX or not all(isinstance(b, str) and BG_ID.match(b) for b in bgs) \
+            or len(set(bgs)) != len(bgs):
+        raise ValueError(f"backgrounds must be at most {BG_MAX} distinct picture ids")
+    out["backgrounds"] = bgs
+    src = s.get("background_source", "look")
+    if src not in ("look", "mine"):
+        raise ValueError("background_source must be look or mine")
+    out["background_source"] = src
+    bm = s.get("background_minutes", DEFAULTS["background_minutes"])
+    if isinstance(bm, bool) or bm not in BG_MINUTES:
+        raise ValueError(f"background_minutes must be one of {BG_MINUTES}")
+    out["background_minutes"] = bm
     return out
 
 
@@ -867,6 +897,7 @@ class Handler(BaseHTTPRequestHandler):
     health_off = None             # the TV health ids last reported off; an alert goes out for each newly off
     tv_code = None                # the launcher version code last reported; a change is logged and alerted
     update_asked = 0.0            # when the app last asked the TV to update
+    bg_dir = None                 # DATA/backgrounds: the household's pictures for Home
     update_dir = None             # DATA/update: a launcher build offered to the TV (update_offer)
     seen_saved = 0.0              # when tv.seen was last written to disk
     command = None                # {"id", "action", "value", "at", "state": waiting|done|failed, "error"}
@@ -1211,6 +1242,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/activity":
             with LOCK:
                 return self.send(200, {"events": self.activity.events, "now": round(time.time())})
+        bg = re.match(r"^/(api|tv)/backgrounds/([0-9a-f]{12})\.jpg$", path)
+        if bg:
+            if bg.group(1) == "tv" and not self.tv_ok():
+                return self.send(401, {"error": "token"})
+            f = Handler.bg_dir / (bg.group(2) + ".jpg")
+            if not f.is_file():
+                return self.send(404, {"error": "no such picture"})
+            return self.send(200, f.read_bytes(), "image/jpeg")
         if path == "/api/snapshot.jpg":
             with LOCK:
                 sn = self.snap_live()
@@ -1286,6 +1325,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         if self.gate(self.path.split("?")[0]):
             return
+        if self.path.split("?")[0] == "/api/backgrounds":
+            return self.delete_background()
         if self.path.split("?")[0] != "/tv/ask":
             return self.send(404, {"error": "not found"})
         if not self.tv_ok():
@@ -1295,6 +1336,47 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 self.asks.cancel(rid.group(1))
         return self.send(204)
+
+    def put_background(self):
+        """A picture for Home from the page: a JPEG the page already sized to the screen. Added to the list."""
+        n = int(self.headers.get("Content-Length") or 0)
+        if not 0 < n <= BG_BYTES:
+            return self.send(400, {"error": "a JPEG of at most 3 MB"})
+        body = self.rfile.read(n)
+        if body[:3] != b"\xff\xd8\xff":
+            return self.send(400, {"error": "not a JPEG"})
+        with LOCK:
+            have = list(self.store.doc["settings"].get("backgrounds") or [])
+            if len(have) >= BG_MAX:
+                return self.send(409, {"error": f"at most {BG_MAX} pictures"})
+            bid = secrets.token_hex(6)
+            Handler.bg_dir.mkdir(parents=True, exist_ok=True)
+            tmp = Handler.bg_dir / (bid + ".tmp")
+            tmp.write_bytes(body)
+            tmp.replace(Handler.bg_dir / (bid + ".jpg"))
+            rev = self.store.put_settings(dict(self.store.doc["settings"], backgrounds=have + [bid]), self.who(),
+                                          self.activity)
+            self.activity.add("bg", added=1, n=len(have) + 1, by=self.who())
+        self.hub.bump()
+        return self.send(200, {"id": bid, "rev": rev})
+
+    def delete_background(self):
+        bid = re.search(r"[?&]id=([0-9a-f]{12})(&|$)", self.path)
+        if not bid:
+            return self.send(400, {"error": "id"})
+        bid = bid.group(1)
+        with LOCK:
+            have = list(self.store.doc["settings"].get("backgrounds") or [])
+            if bid in have:
+                have.remove(bid)
+                rev = self.store.put_settings(dict(self.store.doc["settings"], backgrounds=have), self.who(),
+                                              self.activity)
+                self.activity.add("bg", added=-1, n=len(have), by=self.who())
+            else:
+                rev = self.store.doc["rev"]
+            (Handler.bg_dir / (bid + ".jpg")).unlink(missing_ok=True)
+        self.hub.bump()
+        return self.send(200, {"rev": rev})
 
     def put_snapshot(self):
         if not self.tv_ok():
@@ -1324,6 +1406,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/tv/snapshot":
             return self.put_snapshot()
+        if path == "/api/backgrounds":
+            return self.put_background()
         try:
             data = self.body()
             if path in ("/api/remote", "/api/remote/pair"):
@@ -1467,6 +1551,11 @@ class Handler(BaseHTTPRequestHandler):
                     if isinstance(sent, dict) and "volume_steps" not in sent:
                         # A launcher before 1.3.5 doesn't know the schedule; its push mustn't wipe it.
                         sent = dict(sent, volume_steps=self.store.doc["settings"].get("volume_steps") or [])
+                    if isinstance(sent, dict):
+                        # Nor do launchers before 1.5.0 know the household's own pictures.
+                        for k in ("backgrounds", "background_source", "background_minutes", "restart_nightly"):
+                            if k not in sent:
+                                sent = dict(sent, **{k: self.store.doc["settings"].get(k, DEFAULTS[k])})
                     if isinstance(sent, dict) and "restart_weekly" not in sent:
                         # Nor does a launcher before 1.4.0 know the weekly restart.
                         sent = dict(sent, restart_weekly=bool(self.store.doc["settings"].get("restart_weekly")))
@@ -1688,6 +1777,7 @@ def main(argv=None):
         token = (data / "tv_token").read_text().strip()
     Handler.store = Store(data / "state.json")
     Handler.update_dir = data / "update"
+    Handler.bg_dir = data / "backgrounds"
     Handler.asks = Asks()
     Handler.hub = Hub()
     Handler.wol_mac = os.environ.get("TV_MAC") or None
