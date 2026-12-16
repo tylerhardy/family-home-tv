@@ -6,6 +6,10 @@
 </p>
 
 <p align="center">
+  Part of <b>Family Home Screen</b>, with <a href="https://github.com/tylerhardy/family-home-pc">Family Home PC</a> for the kids' Windows PCs.
+</p>
+
+<p align="center">
   <a href="https://github.com/tylerhardy/family-home-tv/releases/latest">Download</a> ·
   <a href="https://github.com/tylerhardy/family-home-tv/blob/main/family/README.md">Install guide</a> ·
   <a href="https://github.com/tylerhardy/family-home-tv/blob/main/family/GUIDE.md">Parent guide</a> ·
